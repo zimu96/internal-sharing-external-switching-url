@@ -141,7 +141,12 @@ object Shortcuts {
             try {
                 val max = ShortcutManagerCompat.getMaxShortcutCountPerActivity(app).coerceIn(1, 10)
                 // Nell'ordine dell'app (prima quello che si apre all'avvio); nel menu Condividi solo quelli scelti
-                val list = entries.take(max).mapIndexed { i, e -> info(app, listId(e), e, icon(app, e), i, share = e.share) }
+                // Il launcher mette il rank 0 vicino all'icona: con «primo in alto» (icona in basso) si inverte
+                val shown = entries.take(max)
+                val topFirst = Store(app).iconMenuTopFirst()
+                val list = shown.mapIndexed { i, e ->
+                    info(app, listId(e), e, icon(app, e), if (topFirst) shown.size - 1 - i else i, share = e.share)
+                }
                 ShortcutManagerCompat.setDynamicShortcuts(app, list)
             } catch (x: Exception) {
                 Log.w("ISESU", "scorciatoie dell'icona non aggiornate: $x")

@@ -170,6 +170,16 @@ class Store(context: Context) {
         prefs.edit().putString("switch_mode", mode.name).apply()
     }
 
+    /**
+     * Menu che esce tenendo premuta l'icona dell'app: il launcher mette il primo indirizzo vicino all'icona,
+     * quindi con l'icona in basso il menu si legge al contrario. true = primo in alto (ordine invertito).
+     */
+    fun iconMenuTopFirst(): Boolean = prefs.getBoolean("icon_menu_top_first", false)
+
+    fun setIconMenuTopFirst(on: Boolean) {
+        prefs.edit().putBoolean("icon_menu_top_first", on).apply()
+    }
+
     /** App scelte con «Sempre» per aprire i file scaricati: tipo di file (es. "zip") -> app (pacchetto/attività). */
     fun openWith(): Map<String, String> {
         val o = JSONObject(prefs.getString("open_with", "{}") ?: "{}")

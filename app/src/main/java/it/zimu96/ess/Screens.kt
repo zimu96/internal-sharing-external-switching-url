@@ -1067,6 +1067,12 @@ fun SettingsScreen(
     val store = remember { Store(ctx) }
     var folderMode by remember { mutableStateOf(store.folderMode()) }
     var switchMode by remember { mutableStateOf(store.switchMode()) }
+    var iconTopFirst by remember { mutableStateOf(store.iconMenuTopFirst()) }
+    fun setIconTopFirst(on: Boolean) {
+        iconTopFirst = on
+        store.setIconMenuTopFirst(on)
+        Shortcuts.refreshList(ctx, entries)
+    }
     var openWith by remember(check) { mutableStateOf(store.openWith()) }
     // Dopo un rifiuto Android non mostra più la richiesta: allora il tasto apre le impostazioni dell'app
     var asked by remember { mutableStateOf(setOf<String>()) }
@@ -1213,6 +1219,26 @@ fun SettingsScreen(
             }
 
             Spacer(Modifier.size(20.dp))
+
+            if (entries.size > 1) {
+                Text(tr("Menu dell'icona dell'app", "App icon menu"), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    tr(
+                        "Tenendo premuta l'icona dell'app compaiono gli indirizzi, nell'ordine dell'app. Il telefono mette il primo " +
+                            "vicino all'icona: se l'icona sta in basso il menu si apre sopra e si legge al contrario.",
+                        "Long-pressing the app icon shows the addresses, in the app's order. The phone puts the first one next to " +
+                            "the icon: if the icon is low on the screen the menu opens above it and reads upside down."
+                    ),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                OptionRow(!iconTopFirst, tr("Il primo vicino all'icona (come Android)", "First one next to the icon (like Android)")) {
+                    setIconTopFirst(false)
+                }
+                OptionRow(iconTopFirst, tr("Il primo in alto (icona nella parte bassa dello schermo)", "First one at the top (icon low on the screen)")) {
+                    setIconTopFirst(true)
+                }
+                Spacer(Modifier.size(20.dp))
+            }
 
             Text(tr("Cambio di rete", "Network change"), style = MaterialTheme.typography.titleMedium)
             Text(
