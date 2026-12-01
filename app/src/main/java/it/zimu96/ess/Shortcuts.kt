@@ -30,10 +30,36 @@ object Shortcuts {
     private val main = Handler(Looper.getMainLooper())
 
     private fun pinId(e: Entry) = "pin-" + e.id
-    fun listId(e: Entry) = "list-" + e.id
+
+    /**
+     * Id della scorciatoia in posizione pos (0 = vicino all'icona dell'app).
+     * Alcuni launcher (es. Smart Launcher) non guardano il rank: ordinano per id o nell'ordine interno di Android,
+     * che segue l'hashCode dell'id. Così l'id porta la posizione (srv-00, srv-01...) e un numero scelto
+     * perché anche l'hashCode cresca con la posizione: qualunque criterio usi, il launcher trova l'ordine dell'app.
+     */
+    private fun positionalId(pos: Int, count: Int, e: Entry): String {
+        val nn = pos.toString().padStart(2, '0')
+        val band = (1L shl 32) / count.coerceAtLeast(1)
+        val low = Int.MIN_VALUE.toLong() + band * pos
+        val high = low + band
+        for (salt in 0 until 200_000) {
+            val id = "srv-$nn-$salt-${e.id}"
+            if (id.hashCode().toLong() in low until high) return id
+        }
+        return "srv-$nn-0-${e.id}"
+    }
+
+    /** Id attuale della scorciatoia dell'indirizzo (menu dell'icona e Condividi), per segnalarne l'uso ad Android. */
+    fun listId(ctx: Context, e: Entry): String? =
+        try {
+            ShortcutManagerCompat.getDynamicShortcuts(ctx).firstOrNull { entryIdOf(it.id) == e.id }?.id
+        } catch (x: Exception) {
+            null
+        }
 
     /** Indirizzo di una scorciatoia (anche quelle scelte nel menu Condividi). */
     fun entryIdOf(shortcutId: String): String? = when {
+        shortcutId.startsWith("srv-") -> shortcutId.removePrefix("srv-").substringAfter('-', "").substringAfter('-', "").ifEmpty { null }
         shortcutId.startsWith("list-") -> shortcutId.removePrefix("list-")
         shortcutId.startsWith("pin-") -> shortcutId.removePrefix("pin-")
         else -> null
@@ -140,12 +166,14 @@ object Shortcuts {
         Thread {
             try {
                 val max = ShortcutManagerCompat.getMaxShortcutCountPerActivity(app).coerceIn(1, 10)
-                // Nell'ordine dell'app (prima quello che si apre all'avvio); nel menu Condividi solo quelli scelti
-                // Il launcher mette il rank 0 vicino all'icona: con «primo in alto» (icona in basso) si inverte
+                // Nell'ordine dell'app (prima quello che si apre all'avvio); nel menu Condividi solo quelli scelti.
+                // I launcher mettono la posizione 0 vicino all'icona: con «primo in alto» (icona in basso)
+                // il primo dell'app va lontano dall'icona, quindi in cima al menu. Rank, id e ordine della lista
+                // vanno tutti nello stesso verso.
                 val shown = entries.take(max)
-                val topFirst = Store(app).iconMenuTopFirst()
-                val list = shown.mapIndexed { i, e ->
-                    info(app, listId(e), e, icon(app, e), if (topFirst) shown.size - 1 - i else i, share = e.share)
+                val near = if (Store(app).iconMenuTopFirst()) shown.reversed() else shown
+                val list = near.mapIndexed { i, e ->
+                    info(app, positionalId(i, near.size, e), e, icon(app, e), i, share = e.share)
                 }
                 ShortcutManagerCompat.setDynamicShortcuts(app, list)
             } catch (x: Exception) {

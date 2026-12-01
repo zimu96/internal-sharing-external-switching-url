@@ -153,7 +153,7 @@ class ShareActivity : ComponentActivity() {
     private fun send(e: Entry, files: List<Uri>) {
         try {
             SubApp.open(this, e.id, files)
-            ShortcutManagerCompat.reportShortcutUsed(this, Shortcuts.listId(e))
+            Shortcuts.listId(this, e)?.let { ShortcutManagerCompat.reportShortcutUsed(this, it) }
         } catch (x: Exception) {
             Log.w("ISESU", "condivisione non riuscita: $x")
             Toast.makeText(this, if (Downloads.italian(this)) "Non riesco ad aprire ${e.name}" else "Cannot open ${e.name}", Toast.LENGTH_LONG).show()

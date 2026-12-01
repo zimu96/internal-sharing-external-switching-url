@@ -234,7 +234,7 @@ open class MainActivity : ComponentActivity() {
             store.load().firstOrNull { it.id == sub }?.let { e ->
                 showInRecents(e)
                 try {
-                    ShortcutManagerCompat.reportShortcutUsed(this, Shortcuts.listId(e))
+                    Shortcuts.listId(this, e)?.let { ShortcutManagerCompat.reportShortcutUsed(this, it) }
                 } catch (x: Exception) {
                     // non importante
                 }
