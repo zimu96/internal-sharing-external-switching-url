@@ -10,7 +10,7 @@
         android:label="Internal Sharing External Switching URL"
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
-        android:theme="@android:style/Theme.DeviceDefault.DayNight.NoActionBar">
+        android:theme="@style/Theme.App">
 
         <activity
             android:name=".MainActivity"
