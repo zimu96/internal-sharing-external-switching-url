@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ExternalSharingSwitching"
+rootProject.name = "internal-sharing-external-switching-url"
 include(":app")
