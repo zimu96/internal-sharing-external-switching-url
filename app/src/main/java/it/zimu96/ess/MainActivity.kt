@@ -124,7 +124,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Tipi di file accettati dalla pagina (es. "image/*", ".pdf"); vuoto = tutti. */
+    /** Tipi di file accettati dalla pagina (es. immagini, ".pdf"); vuoto = tutti. */
     private fun acceptMimeTypes(params: WebChromeClient.FileChooserParams?): List<String> {
         val out = linkedSetOf<String>()
         val types = params?.acceptTypes?.flatMap { it.split(',') }?.map { it.trim().lowercase() }?.filter { it.isNotEmpty() }
