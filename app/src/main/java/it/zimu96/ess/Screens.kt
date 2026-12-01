@@ -1416,6 +1416,9 @@ fun ViewerScreen(
                                 )
                                 WebViewCompat.addDocumentStartJavaScript(this, WebNotifications.SCRIPT, setOf("*"))
                                 WebViewCompat.addDocumentStartJavaScript(this, Downloads.SCRIPT, setOf("*"))
+                                // Caricamento di cartelle intere con le sottocartelle
+                                addJavascriptInterface(FolderBridge(), "IsesuFolders")
+                                WebViewCompat.addDocumentStartJavaScript(this, FolderUpload.SCRIPT, setOf("*"))
                             }
 
                             // true se l'ultima apertura della pagina principale è fallita

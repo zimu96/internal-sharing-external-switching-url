@@ -23,7 +23,7 @@ App Android che apre un servizio self-hosted (FileBrowser,ecc.) con l'indirizzo 
 - Tasto indietro di Android: pagina precedente; dalla prima pagina torna all'elenco.
 - Se una pagina non si apre compare il motivo con i pulsanti Riprova, usa l'altro indirizzo, apri nel browser (mai pagina bianca).
 - Server di casa con certificato HTTPS fatto in proprio: l'app chiede se fidarsi. Pagine con utente e password del browser: l'app li chiede.
-- **Caricare file**: il tasto di caricamento della pagina apre la scelta file di Android (telefono, scheda SD, Drive, altre app), anche più file insieme. Se la pagina chiede una cartella intera, si sceglie la cartella.
+- **Caricare file**: il tasto di caricamento della pagina apre la scelta file di Android (telefono, scheda SD, Drive, altre app), anche più file insieme. Se la pagina chiede una cartella intera (es. "Carica cartella" di FileBrowser), si sceglie la cartella di Android e vengono caricati tutti i file con le sottocartelle, mantenendo la struttura.
 - **Scaricare file**: come le app Android, scegli dove salvare (Impostazioni → File scaricati): chiedi ogni volta ("Salva come"), sempre in Download, oppure sempre in una cartella scelta da te. Il download continua in sottofondo anche con l'app chiusa, con notifica di avanzamento e tasto Annulla; toccando la notifica finale si apre il file. Funziona con l'indirizzo interno ed esterno (usa il login della pagina) e anche con i file creati dalla pagina (blob).
 - Video a schermo intero, link a mail/telefono/app.
 

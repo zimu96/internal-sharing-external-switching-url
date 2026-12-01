@@ -48,6 +48,32 @@ class MainActivity : ComponentActivity() {
         cb.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
     }
 
+    // Cartella intera con le sottocartelle: l'app elenca i file e passa alla pagina anche il loro percorso
+    private val folderUploadPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        val cb = pendingFiles ?: return@registerForActivityResult
+        pendingFiles = null
+        if (tree == null) {
+            cb.onReceiveValue(null)
+            return@registerForActivityResult
+        }
+        Thread {
+            val found = try {
+                FolderUpload.list(this, tree)
+            } catch (e: Exception) {
+                Log.w("ISESU", "cartella non letta: $e")
+                emptyList()
+            }
+            runOnUiThread {
+                FolderUpload.setPaths(found.map { it.second })
+                Log.i("ISESU", "cartella scelta: ${found.size} file")
+                if (found.isEmpty()) {
+                    Toast.makeText(this, if (Downloads.italian(this)) "La cartella è vuota" else "The folder is empty", Toast.LENGTH_LONG).show()
+                }
+                cb.onReceiveValue(if (found.isEmpty()) null else found.map { it.first }.toTypedArray())
+            }
+        }.start()
+    }
+
     // "Salva come": l'utente sceglie cartella e nome del file da scaricare
     private val saveAs = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val uri = if (res.resultCode == RESULT_OK) res.data?.data else null
@@ -143,7 +169,19 @@ class MainActivity : ComponentActivity() {
         pendingFiles?.onReceiveValue(null)
         pendingFiles = callback
         val mode = params?.mode ?: WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
-        Log.i("ISESU", "scelta file: modo $mode, tipi ${params?.acceptTypes?.joinToString()}")
+        // La pagina ha chiesto una cartella ma il WebView la tratta come "più file": la sceglie l'app
+        val folder = mode != MODE_OPEN_FOLDER && mode != WebChromeClient.FileChooserParams.MODE_SAVE && FolderUpload.takeRequest()
+        FolderUpload.clearPaths()
+        Log.i("ISESU", "scelta file: modo $mode${if (folder) " (cartella)" else ""}, tipi ${params?.acceptTypes?.joinToString()}")
+        if (folder) {
+            try {
+                folderUploadPicker.launch(null)
+            } catch (e: Exception) {
+                pendingFiles?.onReceiveValue(null)
+                pendingFiles = null
+            }
+            return
+        }
         val intent = when (mode) {
             MODE_OPEN_FOLDER -> Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
             WebChromeClient.FileChooserParams.MODE_SAVE -> {
