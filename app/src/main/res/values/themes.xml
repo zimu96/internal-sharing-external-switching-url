@@ -16,4 +16,8 @@
         <item name="android:windowContentOverlay">@null</item>
         <item name="android:windowAnimationStyle">@null</item>
     </style>
+
+    <!-- Pagine dei siti dentro l'app: chiare o scure come scelto nelle Impostazioni dell'app -->
+    <style name="Theme.App.Web.Dark" parent="android:Theme.DeviceDefault.NoActionBar" />
+    <style name="Theme.App.Web.Light" parent="android:Theme.DeviceDefault.Light.NoActionBar" />
 </resources>

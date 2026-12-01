@@ -132,7 +132,7 @@ object Shortcuts {
     }
 
     /**
-     * Indirizzi che compaiono tenendo premuta l'icona dell'app e nel menu Condividi.
+     * Indirizzi che compaiono tenendo premuta l'icona dell'app e nel menu Condividi (entries già in ordine).
      * Aggiorna anche le scorciatoie già sulla schermata Home (nome, icona, apertura come sotto-app).
      */
     fun refreshList(ctx: Context, entries: List<Entry>) {
@@ -140,7 +140,8 @@ object Shortcuts {
         Thread {
             try {
                 val max = ShortcutManagerCompat.getMaxShortcutCountPerActivity(app).coerceIn(1, 10)
-                val list = entries.take(max).mapIndexed { i, e -> info(app, listId(e), e, icon(app, e), i, share = true) }
+                // Nell'ordine dell'app (prima quello che si apre all'avvio); nel menu Condividi solo quelli scelti
+                val list = entries.take(max).mapIndexed { i, e -> info(app, listId(e), e, icon(app, e), i, share = e.share) }
                 ShortcutManagerCompat.setDynamicShortcuts(app, list)
             } catch (x: Exception) {
                 Log.w("ISESU", "scorciatoie dell'icona non aggiornate: $x")

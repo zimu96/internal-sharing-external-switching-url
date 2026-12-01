@@ -28,6 +28,8 @@ App Android che apre un servizio self-hosted (FileBrowser,ecc.) con l'indirizzo 
 - Video a schermo intero, link a mail/telefono/app.
 - **Sotto-app**: menu ⋮ di un indirizzo → **Aggiungi alla schermata Home**: sulla Home compare l'icona del servizio. Un tocco lo apre **come un'app a sé**: solo la pagina (restano orologio, batteria e rete, con il colore del sito), senza la barra dell'app, e con la sua scheda nelle app recenti (nome e icona del servizio). Indietro dalla prima pagina la manda in sottofondo. Aperto da dentro l'app, invece, c'è la barra con il menu. Tenendo premuta l'icona dell'app compaiono i primi indirizzi.
 - **Condividi**: da qualsiasi app (galleria, file, ...) premi Condividi su uno o più file: compaiono i servizi (es. FileBrowser Quantum) con la loro icona, oppure la voce **Invia a un servizio** che chiede a quale mandarli. Si apre la sotto-app con la striscia «1 file pronto da caricare»: vai nella cartella che vuoi e premi il tasto Carica della pagina, il file è già scelto.
+- **Ordine dei servizi**: dal menu ⋮ di un indirizzo (elenco o menu laterale) **Sposta su** / **Sposta giù**. Quello che si apre all'avvio sta sempre primo. Lo stesso ordine vale nel menu laterale, tenendo premuta l'icona dell'app, nella scelta «Invia a un servizio» e per le sotto-app nel menu Condividi (la posizione rispetto alle altre app la decide Android).
+- **Togli dal menu Condividi**: dal menu ⋮, per i servizi che non ricevono file (es. n8n). Resta nell'app e sulla Home, non compare più tra le destinazioni di Condividi.
 - **Icone**: ogni indirizzo ha sempre la stessa icona (la più grande che il sito offre, presa una volta e salvata), uguale nell'app e nelle scorciatoie. Si aggiorna solo se cambi gli indirizzi.
 
 ## Aggiungere un indirizzo
@@ -43,7 +45,7 @@ Ogni indirizzo ha la sua rete di casa.
 - File scaricati: dove salvare i download (chiedi ogni volta / cartella Download / cartella scelta).
 - Autorizzazioni: posizione precisa (solo per leggere il nome della Wi-Fi), Posizione del telefono accesa, notifiche, accesso a tutti i file (facoltativo, per caricare cartelle senza «Consenti»). Ognuna mostra se è concessa e ha il tasto per chiederla (compare la richiesta di Android). Se l'hai già rifiutata, il tasto apre le impostazioni di Android dell'app.
 - Lingua: come il sistema (predefinito), italiano o inglese.
-- Tema: come il sistema (predefinito), bianco (chiaro) o nero (scuro).
+- Tema: come il sistema (predefinito), bianco (chiaro) o nero (scuro). Lo seguono anche le pagine dei siti che hanno il tema scuro (es. FileBrowser), le finestre «Invia a…» e «Apri con».
 - Crediti: versione e librerie usate.
 
 ## Note

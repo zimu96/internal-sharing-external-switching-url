@@ -64,13 +64,12 @@
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|keyboardHidden" />
 
-        <!-- «Invia a un servizio» nel menu Condividi -->
+        <!-- «Invia a un servizio» nel menu Condividi: icona dell'app principale (anche quella piccola
+             nell'angolo delle sotto-app), ma senza il nome dell'app -->
         <activity
             android:name=".ShareActivity"
             android:exported="true"
             android:label="@string/share_label"
-            android:icon="@drawable/ic_share_target"
-            android:roundIcon="@drawable/ic_share_target"
             android:theme="@style/Theme.App.Translucent"
             android:excludeFromRecents="true"
             android:taskAffinity=""

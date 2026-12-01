@@ -15,8 +15,19 @@ data class Entry(
     val name: String,
     val internalUrl: String,
     val externalUrl: String,
-    val homeNetwork: String
+    val homeNetwork: String,
+    // false = non compare nel menu Condividi di Android (es. servizi che non ricevono file, come n8n)
+    val share: Boolean = true
 )
+
+/**
+ * Ordine in cui si vedono gli indirizzi (elenco, menu laterale, menu Condividi, icona dell'app):
+ * prima quello che si apre all'avvio, poi gli altri nell'ordine scelto dall'utente.
+ */
+fun List<Entry>.ordered(defaultId: String?): List<Entry> {
+    val first = firstOrNull { it.id == defaultId } ?: return this
+    return listOf(first) + filterNot { it.id == defaultId }
+}
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
@@ -44,7 +55,8 @@ class Store(context: Context) {
                 name = o.getString("name"),
                 internalUrl = o.optString("internal"),
                 externalUrl = o.optString("external"),
-                homeNetwork = o.optString("home")
+                homeNetwork = o.optString("home"),
+                share = o.optBoolean("share", true)
             )
         }
     }
@@ -59,6 +71,7 @@ class Store(context: Context) {
                     .put("internal", e.internalUrl)
                     .put("external", e.externalUrl)
                     .put("home", e.homeNetwork)
+                    .put("share", e.share)
             )
         }
         prefs.edit().putString("entries", arr.toString()).apply()

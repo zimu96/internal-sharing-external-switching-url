@@ -73,6 +73,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
@@ -181,6 +183,16 @@ private fun Context.findActivity(): Activity? {
 
 // ---------- Tema: bianco, nero o come il sistema ----------
 
+/**
+ * Contesto per la WebView con il tema scelto nell'app: così anche le pagine dei siti (prefers-color-scheme)
+ * diventano chiare o scure come l'app, non come il sistema.
+ */
+private fun webContext(c: Context, mode: ThemeMode): Context = when (mode) {
+    ThemeMode.SYSTEM -> c
+    ThemeMode.DARK -> android.view.ContextThemeWrapper(c, R.style.Theme_App_Web_Dark)
+    ThemeMode.LIGHT -> android.view.ContextThemeWrapper(c, R.style.Theme_App_Web_Light)
+}
+
 private val DarkScheme = darkColorScheme(
     primary = Color.White,
     onPrimary = Color.Black,
@@ -277,8 +289,10 @@ fun AppRoot(
         entries.firstOrNull { it.id == id }?.let { screen = Screen.Viewer(it) }
         onEntryOpened()
     }
-    // Indirizzi che compaiono tenendo premuta l'icona dell'app
-    LaunchedEffect(entries) { Shortcuts.refreshList(ctx, entries) }
+    // Ordine visibile: prima quello che si apre all'avvio, poi gli altri nell'ordine scelto
+    val shown = entries.ordered(defaultId)
+    // Indirizzi che compaiono tenendo premuta l'icona dell'app e nel menu Condividi, nello stesso ordine
+    LaunchedEffect(entries, defaultId) { Shortcuts.refreshList(ctx, entries.ordered(defaultId)) }
     var toDelete by remember { mutableStateOf<Entry?>(null) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -293,6 +307,28 @@ fun AppRoot(
     fun setDefault(id: String?) {
         defaultId = id
         store.setDefaultId(id)
+    }
+
+    // Sposta un indirizzo su (-1) o giù (+1). Quello che si apre all'avvio resta sempre primo.
+    fun canMove(e: Entry, delta: Int): Boolean {
+        val i = shown.indexOfFirst { it.id == e.id }
+        val j = i + delta
+        return i >= 0 && j in shown.indices && e.id != defaultId && shown[j].id != defaultId
+    }
+
+    fun move(e: Entry, delta: Int) {
+        if (!canMove(e, delta)) return
+        val list = shown.toMutableList()
+        val i = list.indexOfFirst { it.id == e.id }
+        list[i] = list[i + delta].also { list[i + delta] = list[i] }
+        entries = list
+        store.save(list)
+    }
+
+    // Mostra o toglie l'indirizzo dal menu Condividi di Android
+    fun toggleShare(e: Entry) {
+        entries = entries.map { if (it.id == e.id) it.copy(share = !it.share) else it }
+        store.save(entries)
     }
 
     fun deleteEntry(e: Entry) {
@@ -353,16 +389,20 @@ fun AppRoot(
                                     modifier = Modifier.padding(horizontal = 28.dp)
                                 )
                             }
-                            entries.forEach { e ->
+                            shown.forEach { e ->
                                 NavigationDrawerItem(
                                     label = { EntryLabel(e, e.id == defaultId) },
                                     icon = { EntryIcon(e, 24) },
                                     badge = {
                                         EntryMenu(
                                             isDefault = e.id == defaultId,
+                                            inShare = e.share,
                                             onEdit = { go(Screen.Edit(e)) },
                                             onToggleDefault = { setDefault(if (defaultId == e.id) null else e.id) },
                                             onShortcut = { Shortcuts.pin(ctx, e) },
+                                            onToggleShare = { toggleShare(e) },
+                                            onUp = if (canMove(e, -1)) ({ move(e, -1) }) else null,
+                                            onDown = if (canMove(e, 1)) ({ move(e, 1) }) else null,
                                             onDelete = { toDelete = e }
                                         )
                                     },
@@ -393,7 +433,7 @@ fun AppRoot(
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     when (val s = screen) {
                         Screen.Home -> HomeScreen(
-                            entries = entries,
+                            entries = shown,
                             defaultId = defaultId,
                             onMenu = openMenu,
                             onAdd = { screen = Screen.Edit(null) },
@@ -401,13 +441,16 @@ fun AppRoot(
                             onEdit = { screen = Screen.Edit(it) },
                             onToggleDefault = { e -> setDefault(if (defaultId == e.id) null else e.id) },
                             onShortcut = { Shortcuts.pin(ctx, it) },
+                            onToggleShare = { toggleShare(it) },
+                            onMove = { e, d -> move(e, d) },
+                            canMove = { e, d -> canMove(e, d) },
                             onDelete = { toDelete = it }
                         )
 
                         Screen.Settings -> SettingsScreen(
                             current = themeMode,
                             currentLang = langMode,
-                            entries = entries,
+                            entries = shown,
                             defaultId = defaultId,
                             onMenu = openMenu,
                             onTheme = {
@@ -510,8 +553,11 @@ fun SubAppRoot(
     val ctx = LocalContext.current
     val italian = remember { Downloads.italian(ctx) }
     val entry = remember(entryId) { store.load().firstOrNull { it.id == entryId } }
+    // Il tema si può cambiare dall'app principale mentre la sotto-app resta aperta
+    var theme by remember { mutableStateOf(store.theme()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { theme = store.theme() }
     CompositionLocalProvider(LocalItalian provides italian) {
-        AppTheme(store.theme()) {
+        AppTheme(theme) {
             Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 if (entry == null) {
                     Column(
@@ -584,13 +630,20 @@ private fun EntryLabel(entry: Entry, isDefault: Boolean) {
     }
 }
 
-/** Menu ⋮ di un indirizzo: modifica, apri all'avvio, scorciatoia sulla Home, elimina. */
+/**
+ * Menu ⋮ di un indirizzo: modifica, apri all'avvio, sposta su/giù, menu Condividi, scorciatoia sulla Home, elimina.
+ * onUp/onDown null = non si può spostare da quella parte.
+ */
 @Composable
 private fun EntryMenu(
     isDefault: Boolean,
+    inShare: Boolean,
     onEdit: () -> Unit,
     onToggleDefault: () -> Unit,
     onShortcut: () -> Unit,
+    onToggleShare: () -> Unit,
+    onUp: (() -> Unit)?,
+    onDown: (() -> Unit)?,
     onDelete: () -> Unit
 ) {
     var open by remember { mutableStateOf(false) }
@@ -618,6 +671,39 @@ private fun EntryMenu(
                 onClick = {
                     open = false
                     onToggleDefault()
+                }
+            )
+            if (onUp != null) {
+                DropdownMenuItem(
+                    text = { Text(tr("Sposta su", "Move up")) },
+                    leadingIcon = { Icon(Icons.Default.KeyboardArrowUp, contentDescription = null) },
+                    onClick = {
+                        open = false
+                        onUp()
+                    }
+                )
+            }
+            if (onDown != null) {
+                DropdownMenuItem(
+                    text = { Text(tr("Sposta giù", "Move down")) },
+                    leadingIcon = { Icon(Icons.Default.KeyboardArrowDown, contentDescription = null) },
+                    onClick = {
+                        open = false
+                        onDown()
+                    }
+                )
+            }
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        if (inShare) tr("Togli dal menu Condividi", "Remove from the Share menu")
+                        else tr("Mostra nel menu Condividi", "Show in the Share menu")
+                    )
+                },
+                leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                onClick = {
+                    open = false
+                    onToggleShare()
                 }
             )
             DropdownMenuItem(
@@ -653,6 +739,9 @@ fun HomeScreen(
     onEdit: (Entry) -> Unit,
     onToggleDefault: (Entry) -> Unit,
     onShortcut: (Entry) -> Unit,
+    onToggleShare: (Entry) -> Unit,
+    onMove: (Entry, Int) -> Unit,
+    canMove: (Entry, Int) -> Boolean,
     onDelete: (Entry) -> Unit
 ) {
     val note = tr(NOTE_IT, NOTE_EN)
@@ -709,12 +798,19 @@ fun HomeScreen(
                                 if (isDefault) {
                                     Text(tr("Si apre all'avvio dell'app", "Opens when the app starts"), style = MaterialTheme.typography.labelSmall)
                                 }
+                                if (!e.share) {
+                                    Text(tr("Non compare nel menu Condividi", "Not shown in the Share menu"), style = MaterialTheme.typography.labelSmall)
+                                }
                             }
                             EntryMenu(
                                 isDefault = isDefault,
+                                inShare = e.share,
                                 onEdit = { onEdit(e) },
                                 onToggleDefault = { onToggleDefault(e) },
                                 onShortcut = { onShortcut(e) },
+                                onToggleShare = { onToggleShare(e) },
+                                onUp = if (canMove(e, -1)) ({ onMove(e, -1) }) else null,
+                                onDown = if (canMove(e, 1)) ({ onMove(e, 1) }) else null,
                                 onDelete = { onDelete(e) }
                             )
                         }
@@ -1274,7 +1370,8 @@ fun EditScreen(
                             name = name.trim(),
                             internalUrl = internal.trim(),
                             externalUrl = external.trim(),
-                            homeNetwork = home
+                            homeNetwork = home,
+                            share = original?.share ?: true
                         ),
                         startHere
                     )
@@ -1388,6 +1485,20 @@ fun ViewerScreen(
 
     var web by remember { mutableStateOf<WebView?>(null) }
     var webKey by remember { mutableIntStateOf(0) }
+    val store = remember { Store(ctx) }
+    // Tema chiaro/scuro scelto nell'app: lo seguono anche le pagine dei siti (menu, finestre, tasti del sito)
+    var webTheme by remember { mutableStateOf(store.theme()) }
+    // Pagina da riaprire quando la WebView viene ricreata per il cambio di tema: [pagina, indirizzo di base]
+    val restoreUrl = remember { arrayOfNulls<String>(2) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val now = store.theme()
+        if (now != webTheme) {
+            restoreUrl[0] = web?.url
+            restoreUrl[1] = web?.tag as? String
+            webTheme = now
+            webKey++
+        }
+    }
     var barVisible by remember { mutableStateOf(true) }
     var progress by remember { mutableIntStateOf(0) }
     var pageError by remember { mutableStateOf<String?>(null) }
@@ -1401,7 +1512,6 @@ fun ViewerScreen(
     var fullView by remember { mutableStateOf<View?>(null) }
     var fullCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     val trustedHosts = remember { mutableSetOf<String>() }
-    val store = remember { Store(ctx) }
     // Avviso del cambio di rete: l'indirizzo giusto adesso (si passa toccando) e se c'è un caricamento in corso
     var switchOffer by remember { mutableStateOf<Resolved?>(null) }
     var switchBusy by remember { mutableStateOf(false) }
@@ -1645,7 +1755,7 @@ fun ViewerScreen(
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { c ->
-                        WebView(c).apply {
+                        WebView(webContext(c, webTheme)).apply {
                             // IMPORTANTE: senza MATCH_PARENT la WebView si crede "alta quanto il contenuto"
                             // e per le pagine 100vh vale 0: i siti come n8n restano neri.
                             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -1875,7 +1985,13 @@ fun ViewerScreen(
                             v.tag = r.url
                             pageError = null
                             failedUrl = null
-                            val target = NetworkSwitch.switchUrl(v.url, oldBase, r.url)
+                            val target = if (oldBase == null && restoreUrl[0] != null) {
+                                NetworkSwitch.switchUrl(restoreUrl[0], restoreUrl[1], r.url)
+                            } else {
+                                NetworkSwitch.switchUrl(v.url, oldBase, r.url)
+                            }
+                            restoreUrl[0] = null
+                            restoreUrl[1] = null
                             Log.i(LOG_TAG, "apro $target")
                             v.loadUrl(target)
                         }

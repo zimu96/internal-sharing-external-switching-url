@@ -126,7 +126,9 @@ class ShareActivity : ComponentActivity() {
             return
         }
         val store = Store(this)
-        val entries = store.load()
+        val entries = store.load().ordered(store.defaultId())
+        // Nella scelta compaiono solo i servizi lasciati nel menu Condividi (tutti, se sono stati tolti tutti)
+        val targets = entries.filter { it.share }.ifEmpty { entries }
         // Sotto-app scelta direttamente nel menu Condividi
         val direct = intent.getStringExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID)
             ?.let { Shortcuts.entryIdOf(it) }
@@ -137,11 +139,11 @@ class ShareActivity : ComponentActivity() {
                 Toast.makeText(this, if (ita) "Nessun servizio: aggiungilo prima nell'app" else "No services: add one in the app first", Toast.LENGTH_LONG).show()
                 finish()
             }
-            entries.size == 1 -> send(entries[0], files)
+            targets.size == 1 -> send(targets[0], files)
             else -> setContent {
                 CompositionLocalProvider(LocalItalian provides ita) {
                     AppTheme(store.theme()) {
-                        ShareDialog(entries, files.size, onPick = { send(it, files) }, onCancel = { finish() })
+                        ShareDialog(targets, files.size, onPick = { send(it, files) }, onCancel = { finish() })
                     }
                 }
             }
