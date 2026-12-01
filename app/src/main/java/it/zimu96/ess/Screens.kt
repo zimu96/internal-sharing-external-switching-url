@@ -136,7 +136,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.zIndex
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.runtime.mutableFloatStateOf
+import android.os.SystemClock
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -349,19 +360,25 @@ fun AppRoot(
 
     // Sposta un indirizzo su (-1) o giù (+1). Quello che si apre all'avvio resta sempre primo.
     fun canMove(e: Entry, delta: Int): Boolean {
-        val i = shown.indexOfFirst { it.id == e.id }
+        val now = entries.ordered(defaultId)
+        val i = now.indexOfFirst { it.id == e.id }
         val j = i + delta
-        return i >= 0 && j in shown.indices && e.id != defaultId && shown[j].id != defaultId
+        return i >= 0 && j in now.indices && e.id != defaultId && now[j].id != defaultId
     }
 
     fun move(e: Entry, delta: Int) {
         if (!canMove(e, delta)) return
-        val list = shown.toMutableList()
+        val list = entries.ordered(defaultId).toMutableList()
         val i = list.indexOfFirst { it.id == e.id }
         list[i] = list[i + delta].also { list[i + delta] = list[i] }
         entries = list
         store.save(list)
     }
+
+    // Spostamento tenendo premuto e trascinando (menu laterale ed elenco)
+    val drawerDrag = remember { ReorderState() }
+    val firstStays = tr("Quello che si apre all'avvio resta sempre primo", "The one that opens at start always stays first")
+    val onBlocked: () -> Unit = { Toast.makeText(ctx, firstStays, Toast.LENGTH_SHORT).show() }
 
     // Mostra o toglie l'indirizzo dal menu Condividi di Android
     fun toggleShare(e: Entry) {
@@ -410,8 +427,15 @@ fun AppRoot(
                             Text(
                                 tr("Indirizzi", "Addresses"),
                                 style = MaterialTheme.typography.titleLarge,
-                                modifier = Modifier.padding(horizontal = 28.dp, vertical = 12.dp)
+                                modifier = Modifier.padding(start = 28.dp, end = 28.dp, top = 12.dp, bottom = if (entries.size > 1) 2.dp else 12.dp)
                             )
+                            if (entries.size > 1) {
+                                Text(
+                                    tr("Tieni premuto un indirizzo e trascinalo per cambiare l'ordine", "Long-press an address and drag it to change the order"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(start = 28.dp, end = 28.dp, bottom = 10.dp)
+                                )
+                            }
                             NavigationDrawerItem(
                                 label = { Text(tr("Elenco indirizzi", "Address list")) },
                                 icon = { Icon(Icons.Default.Home, contentDescription = null) },
@@ -445,8 +469,10 @@ fun AppRoot(
                                         )
                                     },
                                     selected = (screen as? Screen.Viewer)?.entry?.id == e.id,
-                                    onClick = { go(Screen.Viewer(e)) },
-                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                    onClick = { if (!drawerDrag.blocksClick()) go(Screen.Viewer(e)) },
+                                    modifier = Modifier
+                                        .padding(horizontal = 12.dp)
+                                        .dragToReorder(e, drawerDrag, 0.dp, ::canMove, ::move, onBlocked)
                                 )
                             }
                             NavigationDrawerItem(
@@ -482,6 +508,7 @@ fun AppRoot(
                             onToggleShare = { toggleShare(it) },
                             onMove = { e, d -> move(e, d) },
                             canMove = { e, d -> canMove(e, d) },
+                            onBlocked = onBlocked,
                             onDelete = { toDelete = it }
                         )
 
@@ -628,6 +655,89 @@ fun SubAppRoot(
 }
 
 // ---------- Elementi comuni degli indirizzi ----------
+
+/** Indirizzo che si sta trascinando (tenuto premuto) e di quanto si è spostato il dito. */
+class ReorderState {
+    var dragId by mutableStateOf<String?>(null)
+    var offset by mutableFloatStateOf(0f)
+    var endedAt = 0L
+    var warned = false
+
+    /** true mentre si trascina o subito dopo: il tocco non apre l'indirizzo. */
+    fun blocksClick(): Boolean = dragId != null || SystemClock.uptimeMillis() - endedAt < 500
+}
+
+/**
+ * Tieni premuto e trascina per spostare l'indirizzo su o giù, come le icone sul telefono.
+ * Quello che si apre all'avvio non si sposta e resta primo (onBlocked lo spiega se ci provi).
+ * gap = spazio tra un elemento e l'altro.
+ */
+@Composable
+private fun Modifier.dragToReorder(
+    e: Entry,
+    state: ReorderState,
+    gap: Dp,
+    canMove: (Entry, Int) -> Boolean,
+    move: (Entry, Int) -> Unit,
+    onBlocked: () -> Unit
+): Modifier {
+    val haptic = LocalHapticFeedback.current
+    val canMoveNow by rememberUpdatedState(canMove)
+    val moveNow by rememberUpdatedState(move)
+    val blocked by rememberUpdatedState(onBlocked)
+    val gapPx = with(LocalDensity.current) { gap.toPx() }
+    var height by remember { mutableIntStateOf(0) }
+    val dragging = state.dragId == e.id
+    return this
+        .onSizeChanged { height = it.height }
+        .zIndex(if (dragging) 1f else 0f)
+        .graphicsLayer {
+            translationY = if (dragging) state.offset else 0f
+            val sc = if (dragging) 1.03f else 1f
+            scaleX = sc
+            scaleY = sc
+            alpha = if (dragging) 0.92f else 1f
+        }
+        .pointerInput(e.id) {
+            fun end() {
+                state.dragId = null
+                state.offset = 0f
+                state.endedAt = SystemClock.uptimeMillis()
+            }
+            detectDragGesturesAfterLongPress(
+                onDragStart = {
+                    state.dragId = e.id
+                    state.offset = 0f
+                    state.warned = false
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                },
+                onDragEnd = { end() },
+                onDragCancel = { end() },
+                onDrag = { change, amount ->
+                    change.consume()
+                    state.offset += amount.y
+                    val step = height + gapPx
+                    if (step > 0f) {
+                        val dir = when {
+                            state.offset > step / 2 -> 1
+                            state.offset < -step / 2 -> -1
+                            else -> 0
+                        }
+                        if (dir != 0) {
+                            if (canMoveNow(e, dir)) {
+                                moveNow(e, dir)
+                                state.offset -= dir * step
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            } else if (!state.warned) {
+                                state.warned = true
+                                blocked()
+                            }
+                        }
+                    }
+                }
+            )
+        }
+}
 
 @Composable
 fun EntryIcon(entry: Entry, sizeDp: Int) {
@@ -780,9 +890,11 @@ fun HomeScreen(
     onToggleShare: (Entry) -> Unit,
     onMove: (Entry, Int) -> Unit,
     canMove: (Entry, Int) -> Boolean,
+    onBlocked: () -> Unit,
     onDelete: (Entry) -> Unit
 ) {
     val note = tr(NOTE_IT, NOTE_EN)
+    val drag = remember { ReorderState() }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -816,10 +928,26 @@ fun HomeScreen(
                 contentPadding = PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                item { Text(note, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(4.dp)) }
+                item {
+                    Column(modifier = Modifier.padding(4.dp)) {
+                        Text(note, style = MaterialTheme.typography.bodySmall)
+                        if (entries.size > 1) {
+                            Spacer(Modifier.size(6.dp))
+                            Text(
+                                tr("Tieni premuto un indirizzo e trascinalo per cambiare l'ordine.", "Long-press an address and drag it to change the order."),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
                 items(entries, key = { it.id }) { e ->
                     val isDefault = e.id == defaultId
-                    Card(modifier = Modifier.fillMaxWidth().clickable { onOpen(e) }) {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .dragToReorder(e, drag, 8.dp, canMove, onMove, onBlocked)
+                            .clickable { if (!drag.blocksClick()) onOpen(e) }
+                    ) {
                         Row(modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             EntryIcon(e, 40)
                             Spacer(Modifier.size(12.dp))
