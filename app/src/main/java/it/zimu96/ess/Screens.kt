@@ -9,7 +9,9 @@ import android.net.http.SslError
 import android.os.Environment
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.util.Log
 import android.view.View
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.HttpAuthHandler
 import android.webkit.RenderProcessGoneDetail
@@ -20,6 +22,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebChromeClient.FileChooserParams
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -115,6 +118,7 @@ import java.util.Locale
 import java.util.UUID
 
 const val APP_TITLE = "Internal Sharing External Switching URL"
+private const val LOG_TAG = "ISESU"
 val APP_VERSION: String get() = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
 
 private const val NOTE_IT =
@@ -942,11 +946,16 @@ fun ViewerScreen(
                                 }
 
                                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                                    Log.w(LOG_TAG, "errore ${error.errorCode} ${error.description} su ${request.url} (principale=${request.isForMainFrame})")
                                     if (!request.isForMainFrame) return
                                     val desc = error.description?.toString() ?: ""
                                     if (desc.contains("ERR_ABORTED")) return
                                     failedUrl = request.url.toString()
                                     pageError = desc.ifBlank { t("Errore", "Error") + " ${error.errorCode}" }
+                                }
+
+                                override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                                    Log.w(LOG_TAG, "HTTP ${response.statusCode} su ${request.url}")
                                 }
 
                                 override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
@@ -986,6 +995,12 @@ fun ViewerScreen(
                             webChromeClient = object : WebChromeClient() {
                                 override fun onProgressChanged(view: WebView, newProgress: Int) {
                                     progress = newProgress
+                                }
+
+                                // Messaggi ed errori JavaScript della pagina nei log di Android (adb logcat -s ISESU)
+                                override fun onConsoleMessage(msg: ConsoleMessage): Boolean {
+                                    Log.i(LOG_TAG, "console ${msg.messageLevel()}: ${msg.message()} (${msg.sourceId()}:${msg.lineNumber()})")
+                                    return true
                                 }
 
                                 override fun onShowFileChooser(

@@ -3,8 +3,10 @@ package it.zimu96.ess
 import android.Manifest
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.webkit.CookieManager
 import android.webkit.ValueCallback
+import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,6 +33,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Ispezione delle pagine da PC (chrome://inspect) solo quando il telefono ha il debug USB acceso
+        val adbOn = Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
+        WebView.setWebContentsDebuggingEnabled(adbOn)
         val store = Store(this)
         setContent {
             AppRoot(
