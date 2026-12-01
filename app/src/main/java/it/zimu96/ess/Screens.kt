@@ -33,6 +33,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -203,7 +204,26 @@ private val DarkScheme = darkColorScheme(
     surface = Color(0xFF111111),
     onSurface = Color.White,
     surfaceVariant = Color(0xFF1E1E1E),
-    onSurfaceVariant = Color(0xFFBBBBBB)
+    onSurfaceVariant = Color(0xFFBBBBBB),
+    // Finestre, menu e strisce: grigi neutri (senza questi Material usa un grigio-lilla che non è dell'app)
+    surfaceContainerLowest = Color.Black,
+    surfaceContainerLow = Color(0xFF0C0C0C),
+    surfaceContainer = Color(0xFF161616),
+    surfaceContainerHigh = Color(0xFF1E1E1E),
+    surfaceContainerHighest = Color(0xFF282828),
+    surfaceBright = Color(0xFF2C2C2C),
+    surfaceDim = Color.Black,
+    surfaceTint = Color(0xFF888888),
+    primaryContainer = Color(0xFF2A2A2A),
+    onPrimaryContainer = Color.White,
+    secondaryContainer = Color(0xFF2A2A2A),
+    onSecondaryContainer = Color.White,
+    tertiary = Color(0xFFDDDDDD),
+    onTertiary = Color.Black,
+    outline = Color(0xFF5A5A5A),
+    outlineVariant = Color(0xFF3A3A3A),
+    inverseSurface = Color(0xFFEEEEEE),
+    inverseOnSurface = Color.Black
 )
 
 private val LightScheme = lightColorScheme(
@@ -216,7 +236,25 @@ private val LightScheme = lightColorScheme(
     surface = Color.White,
     onSurface = Color.Black,
     surfaceVariant = Color(0xFFF2F2F2),
-    onSurfaceVariant = Color(0xFF444444)
+    onSurfaceVariant = Color(0xFF444444),
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color(0xFFF8F8F8),
+    surfaceContainer = Color(0xFFF3F3F3),
+    surfaceContainerHigh = Color(0xFFEDEDED),
+    surfaceContainerHighest = Color(0xFFE6E6E6),
+    surfaceBright = Color.White,
+    surfaceDim = Color(0xFFDDDDDD),
+    surfaceTint = Color(0xFF888888),
+    primaryContainer = Color(0xFFE6E6E6),
+    onPrimaryContainer = Color.Black,
+    secondaryContainer = Color(0xFFE6E6E6),
+    onSecondaryContainer = Color.Black,
+    tertiary = Color(0xFF222222),
+    onTertiary = Color.White,
+    outline = Color(0xFF9A9A9A),
+    outlineVariant = Color(0xFFD0D0D0),
+    inverseSurface = Color(0xFF222222),
+    inverseOnSurface = Color.White
 )
 
 @Composable
@@ -2063,8 +2101,9 @@ fun ViewerScreen(
                 Surface(
                     modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(10.dp),
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     shadowElevation = 6.dp
                 ) {
                     Row(
@@ -2092,7 +2131,7 @@ fun ViewerScreen(
                                 switchOffer = null
                                 recheck(reload = false)
                             },
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimary)
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)
                         ) { Text(if (offer.internal) t("Passa all'interno", "Use internal") else t("Passa all'esterno", "Use external")) }
                         IconButton(onClick = { switchOffer = null }) {
                             Icon(Icons.Default.Close, contentDescription = t("Chiudi", "Close"))
@@ -2106,8 +2145,9 @@ fun ViewerScreen(
                 Surface(
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(10.dp),
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     shadowElevation = 6.dp
                 ) {
                     Row(
@@ -2133,7 +2173,7 @@ fun ViewerScreen(
                         }
                         TextButton(
                             onClick = onClearShared,
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimary)
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)
                         ) { Text(t("Annulla", "Cancel")) }
                     }
                 }
