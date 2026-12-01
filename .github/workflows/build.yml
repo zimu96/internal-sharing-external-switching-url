@@ -4,6 +4,15 @@ on:
   push:
   workflow_dispatch:
 
+# Due compilazioni ravvicinate: vale solo l'ultima
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: write   # serve per cancellare gli APK e le compilazioni vecchie
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -22,14 +31,46 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
-      - name: Build debug APK
-        run: gradle :app:assembleDebug --no-daemon
+      # Chiave di firma fissa: sempre la stessa, così ogni APK nuovo si installa sopra il vecchio
+      - name: Chiave di firma
+        env:
+          KEYSTORE_B64: ${{ secrets.ISESU_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::Manca il secret ISESU_KEYSTORE_B64: senza chiave fissa l'APK non sarebbe aggiornabile"
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/isesu.jks"
+          echo "ISESU_KEYSTORE=$RUNNER_TEMP/isesu.jks" >> "$GITHUB_ENV"
+
+      - name: Build APK
+        env:
+          ISESU_KEYSTORE_PASSWORD: ${{ secrets.ISESU_KEYSTORE_PASSWORD }}
+        run: gradle :app:assembleRelease --no-daemon
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk internal-sharing-external-switching-url.apk
+        run: cp app/build/outputs/apk/release/app-release.apk internal-sharing-external-switching-url.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: internal-sharing-external-switching-url
           path: internal-sharing-external-switching-url.apk
+
+      # Resta solo l'APK appena creato: niente rischio di scaricare quello sbagliato
+      - name: Elimina gli APK e le compilazioni vecchie
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh api --paginate "repos/$REPO/actions/artifacts?per_page=100" \
+            --jq ".artifacts[] | select(.workflow_run.id != $RUN_ID) | .id" |
+          while read -r id; do
+            gh api -X DELETE "repos/$REPO/actions/artifacts/$id" && echo "APK vecchio eliminato: $id"
+          done
+          gh api --paginate "repos/$REPO/actions/runs?per_page=100&status=completed" \
+            --jq ".workflow_runs[] | select(.id != $RUN_ID) | .id" |
+          while read -r id; do
+            gh api -X DELETE "repos/$REPO/actions/runs/$id" && echo "Compilazione vecchia eliminata: $id"
+          done

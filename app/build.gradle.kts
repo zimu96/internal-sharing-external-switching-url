@@ -4,6 +4,12 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Numero di versione: su GitHub Actions cresce a ogni compilazione, così ogni APK nuovo si installa sopra il vecchio
+val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+
+// Chiave di firma fissa (dai secret di GitHub): con la stessa chiave Android permette di aggiornare l'app
+val keystorePath: String? = System.getenv("ISESU_KEYSTORE")
+
 android {
     namespace = "it.zimu96.ess"
     compileSdk = 35
@@ -12,13 +18,27 @@ android {
         applicationId = "it.zimu96.ess"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = buildNumber
+        versionName = "0.2.$buildNumber"
+    }
+
+    signingConfigs {
+        create("fissa") {
+            if (keystorePath != null) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("ISESU_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ISESU_KEY_ALIAS") ?: "isesu"
+                keyPassword = System.getenv("ISESU_KEYSTORE_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (keystorePath != null) {
+                signingConfig = signingConfigs.getByName("fissa")
+            }
         }
     }
 
@@ -33,6 +53,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

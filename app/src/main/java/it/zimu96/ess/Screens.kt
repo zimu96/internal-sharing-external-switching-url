@@ -1,16 +1,33 @@
 package it.zimu96.ess
 
 import android.app.DownloadManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Environment
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
 import android.webkit.CookieManager
+import android.webkit.HttpAuthHandler
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebChromeClient.FileChooserParams
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,26 +38,39 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -60,11 +90,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +104,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
@@ -81,7 +115,7 @@ import java.util.Locale
 import java.util.UUID
 
 const val APP_TITLE = "Internal Sharing External Switching URL"
-const val APP_VERSION = "0.1.0"
+val APP_VERSION: String get() = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
 
 private const val NOTE_IT =
     "Questa app non crea condivisioni verso l'esterno. Sceglie solo l'indirizzo giusto (interno o esterno) " +
@@ -149,7 +183,7 @@ sealed class Screen {
 fun AppRoot(
     store: Store,
     onPickFiles: (ValueCallback<Array<Uri>>?) -> Unit,
-    onRequestLocation: () -> Unit
+    onRequestLocation: ((Boolean) -> Unit) -> Unit
 ) {
     var themeMode by remember { mutableStateOf(store.theme()) }
     var langMode by remember { mutableStateOf(store.lang()) }
@@ -157,6 +191,7 @@ fun AppRoot(
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val drawerOpen = drawerState.isOpen
 
     fun go(target: Screen) {
         screen = target
@@ -172,12 +207,18 @@ fun AppRoot(
 
     CompositionLocalProvider(LocalItalian provides italian) {
         AppTheme(themeMode) {
-            BackHandler(enabled = screen !is Screen.Home && screen !is Screen.Viewer) {
+            // Con il menu laterale aperto, il tasto indietro di Android chiude prima il menu
+            BackHandler(enabled = drawerOpen) {
+                scope.launch { drawerState.close() }
+            }
+            BackHandler(enabled = !drawerOpen && screen !is Screen.Home && screen !is Screen.Viewer) {
                 screen = Screen.Home
             }
 
             ModalNavigationDrawer(
                 drawerState = drawerState,
+                // Nella pagina web il menu si apre solo dal tasto: lo scorrimento laterale resta alla pagina
+                gesturesEnabled = drawerOpen || screen !is Screen.Viewer,
                 drawerContent = {
                     ModalDrawerSheet {
                         Column(modifier = Modifier.fillMaxHeight().padding(vertical = 12.dp)) {
@@ -212,6 +253,7 @@ fun AppRoot(
                             Spacer(Modifier.weight(1f))
                             NavigationDrawerItem(
                                 label = { Text(tr("Impostazioni", "Settings")) },
+                                icon = { Icon(Icons.Default.Settings, contentDescription = null) },
                                 selected = screen is Screen.Settings || screen is Screen.Credits,
                                 onClick = { go(Screen.Settings) },
                                 modifier = Modifier.padding(horizontal = 12.dp)
@@ -268,12 +310,16 @@ fun AppRoot(
                             onBack = { screen = Screen.Home }
                         )
 
-                        is Screen.Viewer -> ViewerScreen(
-                            entry = s.entry,
-                            onPickFiles = onPickFiles,
-                            onMenu = openMenu,
-                            onBack = { screen = Screen.Home }
-                        )
+                        // key: passando da un indirizzo all'altro si riparte da zero (rete e pagina)
+                        is Screen.Viewer -> key(s.entry.id) {
+                            ViewerScreen(
+                                entry = s.entry,
+                                drawerOpen = drawerOpen,
+                                onPickFiles = onPickFiles,
+                                onMenu = openMenu,
+                                onBack = { screen = Screen.Home }
+                            )
+                        }
                     }
                 }
             }
@@ -484,28 +530,64 @@ fun CreditsScreen(onMenu: () -> Unit) {
 fun EditScreen(
     store: Store,
     original: Entry?,
-    onRequestLocation: () -> Unit,
+    onRequestLocation: ((Boolean) -> Unit) -> Unit,
     onSave: (Entry) -> Unit,
     onDelete: (String) -> Unit,
     onBack: () -> Unit
 ) {
     val ctx = LocalContext.current
     val italian = LocalItalian.current
+    fun t(ita: String, eng: String) = if (italian) ita else eng
+    val scope = rememberCoroutineScope()
+
     var name by remember { mutableStateOf(original?.name ?: "") }
     var internal by remember { mutableStateOf(original?.internalUrl ?: "") }
     var external by remember { mutableStateOf(original?.externalUrl ?: "") }
     var home by remember { mutableStateOf(original?.homeNetwork ?: "") }
     var networks by remember { mutableStateOf(store.knownNetworks()) }
     var newSsid by remember { mutableStateOf("") }
+    var netCheck by remember { mutableIntStateOf(0) }
+    var hint by remember { mutableStateOf<String?>(null) }
 
-    val current by produceState(CurrentNetwork(null, tr("Verifico la rete...", "Checking network..."))) {
+    val current by produceState(CurrentNetwork(null, t("Verifico la rete...", "Checking network...")), netCheck) {
         value = withContext(Dispatchers.IO) { NetworkSwitch.currentNetwork(ctx, italian) }
     }
-    val cur = current
+
+    // Legge la rete a cui il telefono è collegato adesso e la imposta come rete di casa
+    fun useCurrentNetwork() {
+        scope.launch {
+            val cn = withContext(Dispatchers.IO) { NetworkSwitch.currentNetwork(ctx, italian) }
+            netCheck++
+            val key = cn.key
+            if (key != null) {
+                if (key.startsWith("wifi:")) {
+                    store.rememberNetwork(key.removePrefix("wifi:"))
+                    networks = store.knownNetworks()
+                }
+                home = key
+                hint = t("Rete di casa impostata: ", "Home network set: ") + cn.label
+            } else {
+                hint = when {
+                    !NetworkSwitch.hasLocationPermission(ctx) -> t(
+                        "Senza il permesso di posizione (precisa) Android non dice il nome della Wi-Fi. Puoi anche scriverlo a mano qui sotto.",
+                        "Without the (precise) location permission Android does not tell the Wi-Fi name. You can also type it below."
+                    )
+                    !NetworkSwitch.isLocationOn(ctx) -> t(
+                        "Attiva la Posizione dalle impostazioni rapide: Android la vuole accesa per dire il nome della Wi-Fi. Poi premi di nuovo il tasto.",
+                        "Turn on Location from quick settings: Android needs it on to tell the Wi-Fi name. Then press the button again."
+                    )
+                    else -> t(
+                        "Non risulti collegato a una Wi-Fi. Collegati alla Wi-Fi di casa e riprova, oppure scrivi il nome qui sotto.",
+                        "You do not seem to be on Wi-Fi. Connect to your home Wi-Fi and retry, or type the name below."
+                    )
+                }
+            }
+        }
+    }
 
     val options = buildList<Pair<String, String>> {
-        add("" to tr("Nessuna rete di casa", "No home network"))
-        add("eth" to tr("Ethernet / cavo USB", "Ethernet / USB cable"))
+        add("" to t("Nessuna rete di casa", "No home network"))
+        add("eth" to t("Ethernet / cavo USB", "Ethernet / USB cable"))
         networks.forEach { add("wifi:$it" to "Wi-Fi: $it") }
     }
 
@@ -514,11 +596,11 @@ fun EditScreen(
             TopAppBar(
                 title = {
                     Text(
-                        if (original == null) tr("Nuovo indirizzo", "New address")
-                        else tr("Modifica indirizzo", "Edit address")
+                        if (original == null) t("Nuovo indirizzo", "New address")
+                        else t("Modifica indirizzo", "Edit address")
                     )
                 },
-                navigationIcon = { TextButton(onClick = onBack) { Text(tr("Indietro", "Back")) } }
+                navigationIcon = { TextButton(onClick = onBack) { Text(t("Indietro", "Back")) } }
             )
         }
     ) { padding ->
@@ -529,59 +611,52 @@ fun EditScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(tr(NOTE_IT, NOTE_EN), style = MaterialTheme.typography.bodySmall)
+            Text(t(NOTE_IT, NOTE_EN), style = MaterialTheme.typography.bodySmall)
 
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text(tr("Nome del servizio (es. FileBrowser)", "Service name (e.g. FileBrowser)")) },
+                label = { Text(t("Nome del servizio (es. FileBrowser)", "Service name (e.g. FileBrowser)")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
             OutlinedTextField(
                 value = internal,
                 onValueChange = { internal = it },
-                label = { Text(tr("URL o IP interno (es. http://192.168.1.10:8080)", "Internal URL or IP (e.g. http://192.168.1.10:8080)")) },
+                label = { Text(t("URL o IP interno (es. http://192.168.1.10:8080)", "Internal URL or IP (e.g. http://192.168.1.10:8080)")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
             OutlinedTextField(
                 value = external,
                 onValueChange = { external = it },
-                label = { Text(tr("URL esterno (es. https://files.tuodominio.it)", "External URL (e.g. https://files.yourdomain.com)")) },
+                label = { Text(t("URL esterno (es. https://files.tuodominio.it)", "External URL (e.g. https://files.yourdomain.com)")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Text(tr("Rete di casa", "Home network"), style = MaterialTheme.typography.titleMedium)
+            Text(t("Rete di casa", "Home network"), style = MaterialTheme.typography.titleMedium)
             Text(
-                tr(
+                t(
                     "Quando sei su questa rete, l'app usa l'indirizzo interno. Su altre reti usa quello esterno.",
                     "When you are on this network, the app uses the internal address. On other networks it uses the external one."
                 ),
                 style = MaterialTheme.typography.bodySmall
             )
-            Text(tr("Rete attuale: ", "Current network: ") + cur.label, style = MaterialTheme.typography.bodySmall)
+            Text(t("Rete attuale: ", "Current network: ") + current.label, style = MaterialTheme.typography.bodySmall)
 
-            if (cur.key != null) {
-                OutlinedButton(onClick = {
-                    val key = cur.key
-                    if (key.startsWith("wifi:")) {
-                        store.rememberNetwork(key.removePrefix("wifi:"))
-                        networks = store.knownNetworks()
+            OutlinedButton(
+                onClick = {
+                    if (NetworkSwitch.hasLocationPermission(ctx)) {
+                        useCurrentNetwork()
+                    } else {
+                        onRequestLocation { useCurrentNetwork() }
                     }
-                    home = key
-                }) { Text(tr("Prendi la rete attuale come rete di casa", "Use current network as home")) }
-            } else {
-                Text(
-                    tr(
-                        "Per leggere il nome della Wi-Fi serve il permesso di posizione. Senza, puoi scrivere il nome qui sotto.",
-                        "To read the Wi-Fi name, location permission is needed. Otherwise, type the name below."
-                    ),
-                    style = MaterialTheme.typography.bodySmall
-                )
-                OutlinedButton(onClick = onRequestLocation) { Text(tr("Concedi permesso posizione", "Grant location permission")) }
-            }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(t("Usa la Wi-Fi a cui sei collegato adesso", "Use the Wi-Fi you are connected to now")) }
+
+            hint?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 
             options.forEach { (key, label) ->
                 Row(
@@ -597,7 +672,7 @@ fun EditScreen(
                 OutlinedTextField(
                     value = newSsid,
                     onValueChange = { newSsid = it },
-                    label = { Text(tr("Nome nuova rete Wi-Fi", "New Wi-Fi name")) },
+                    label = { Text(t("Nome nuova rete Wi-Fi", "New Wi-Fi name")) },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
@@ -609,7 +684,7 @@ fun EditScreen(
                         home = "wifi:$s"
                         newSsid = ""
                     }
-                }) { Text(tr("Aggiungi", "Add")) }
+                }) { Text(t("Aggiungi", "Add")) }
             }
 
             Button(
@@ -626,13 +701,13 @@ fun EditScreen(
                 },
                 enabled = name.isNotBlank() && external.isNotBlank(),
                 modifier = Modifier.fillMaxWidth()
-            ) { Text(tr("Salva", "Save")) }
+            ) { Text(t("Salva", "Save")) }
 
             if (original != null) {
                 OutlinedButton(
                     onClick = { onDelete(original.id) },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text(tr("Elimina", "Delete")) }
+                ) { Text(t("Elimina", "Delete")) }
             }
         }
     }
@@ -640,97 +715,504 @@ fun EditScreen(
 
 // ---------- Visualizzatore: browser WebView (Chromium) con l'indirizzo scelto ----------
 
+/** Certificato HTTPS non riconosciuto su un server di casa: in attesa della risposta dell'utente. */
+private class SslAsk(val host: String) {
+    val handlers = mutableListOf<SslErrorHandler>()
+}
+
+/** Pagina che chiede utente e password del browser (autenticazione HTTP). */
+private class AuthAsk(val handler: HttpAuthHandler, val host: String, val realm: String?)
+
+/** Apre un indirizzo nel browser del telefono (Chrome o quello predefinito). */
+private fun openInBrowser(ctx: Context, url: String?) {
+    if (url.isNullOrBlank()) return
+    try {
+        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (e: Exception) {
+        Toast.makeText(ctx, url, Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** Link che non sono pagine web (mailto:, tel:, intent:, app): li apre con l'app giusta. */
+private fun openOtherScheme(ctx: Context, uri: Uri) {
+    try {
+        val intent = if (uri.scheme.equals("intent", ignoreCase = true)) {
+            Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                component = null
+                selector = null
+            }
+        } else {
+            Intent(Intent.ACTION_VIEW, uri)
+        }
+        ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (e: Exception) {
+        // nessuna app adatta: il link viene ignorato
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ViewerScreen(
     entry: Entry,
+    drawerOpen: Boolean,
     onPickFiles: (ValueCallback<Array<Uri>>?) -> Unit,
     onMenu: () -> Unit,
     onBack: () -> Unit
 ) {
     val ctx = LocalContext.current
     val italian = LocalItalian.current
-    var attempt by remember { mutableIntStateOf(0) }
-    val resolved by produceState<Resolved?>(initialValue = null, attempt, italian) {
-        value = null
-        value = withContext(Dispatchers.IO) { NetworkSwitch.resolve(ctx, entry, italian) }
-    }
-    var web by remember { mutableStateOf<WebView?>(null) }
+    fun t(ita: String, eng: String) = if (italian) ita else eng
+    val pickFiles by rememberUpdatedState(onPickFiles)
 
-    BackHandler {
+    var attempt by remember { mutableIntStateOf(0) }
+    // null = scelta automatica, true = forza interno, false = forza esterno
+    var force by remember { mutableStateOf<Boolean?>(null) }
+    val resolved by produceState<Resolved?>(initialValue = null, attempt, force, italian) {
+        value = null
+        value = withContext(Dispatchers.IO) { NetworkSwitch.resolve(ctx, entry, italian, force) }
+    }
+
+    var web by remember { mutableStateOf<WebView?>(null) }
+    var webKey by remember { mutableIntStateOf(0) }
+    var barVisible by remember { mutableStateOf(true) }
+    var progress by remember { mutableIntStateOf(0) }
+    var pageError by remember { mutableStateOf<String?>(null) }
+    var failedUrl by remember { mutableStateOf<String?>(null) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var canForward by remember { mutableStateOf(false) }
+    var sslAsk by remember { mutableStateOf<SslAsk?>(null) }
+    var authAsk by remember { mutableStateOf<AuthAsk?>(null) }
+    var fullView by remember { mutableStateOf<View?>(null) }
+    var fullCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+    val trustedHosts = remember { mutableSetOf<String>() }
+
+    fun exitFullscreen() {
+        fullCallback?.onCustomViewHidden()
+        fullView = null
+        fullCallback = null
+        barVisible = true
+    }
+
+    fun retry() {
+        pageError = null
+        val w = web
+        val f = failedUrl
+        failedUrl = null
+        when {
+            w == null -> webKey++
+            f != null -> w.loadUrl(f)
+            else -> w.reload()
+        }
+    }
+
+    BackHandler(enabled = fullView != null) { exitFullscreen() }
+    BackHandler(enabled = !drawerOpen && fullView == null) {
         val w = web
         if (w != null && w.canGoBack()) w.goBack() else onBack()
     }
 
+    val r = resolved
+
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(entry.name)
-                        Text(
-                            resolved?.reason ?: tr("Verifico la rete...", "Checking network..."),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onMenu) {
-                        Icon(Icons.Default.Menu, contentDescription = tr("Menu", "Menu"))
-                    }
-                },
-                actions = { TextButton(onClick = { attempt++ }) { Text(tr("Ricontrolla", "Recheck")) } }
-            )
+            Column {
+                // La barra si nasconde scorrendo la pagina verso il basso e torna scorrendo verso l'alto
+                AnimatedVisibility(visible = barVisible, enter = expandVertically(), exit = shrinkVertically()) {
+                    TopAppBar(
+                        title = {
+                            Column {
+                                Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    if (r == null) {
+                                        t("Verifico la rete...", "Checking network...")
+                                    } else {
+                                        (if (r.internal) t("Interno", "Internal") else t("Esterno", "External")) + " · " + r.reason
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        },
+                        navigationIcon = {
+                            IconButton(onClick = onMenu) {
+                                Icon(Icons.Default.Menu, contentDescription = t("Menu", "Menu"))
+                            }
+                        },
+                        actions = {
+                            IconButton(onClick = { retry() }) {
+                                Icon(Icons.Default.Refresh, contentDescription = t("Ricarica la pagina", "Reload page"))
+                            }
+                            Box {
+                                IconButton(onClick = {
+                                    canForward = web?.canGoForward() == true
+                                    menuOpen = true
+                                }) {
+                                    Icon(Icons.Default.MoreVert, contentDescription = t("Altro", "More"))
+                                }
+                                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(t("Avanti", "Forward")) },
+                                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null) },
+                                        enabled = canForward,
+                                        onClick = {
+                                            menuOpen = false
+                                            web?.goForward()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(t("Ricontrolla la rete", "Recheck network")) },
+                                        leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
+                                        onClick = {
+                                            menuOpen = false
+                                            force = null
+                                            attempt++
+                                        }
+                                    )
+                                    if (entry.internalUrl.isNotBlank() && r != null) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    if (r.internal) t("Usa l'indirizzo esterno", "Use external address")
+                                                    else t("Usa l'indirizzo interno", "Use internal address")
+                                                )
+                                            },
+                                            leadingIcon = { Icon(Icons.Default.Home, contentDescription = null) },
+                                            onClick = {
+                                                menuOpen = false
+                                                force = !r.internal
+                                            }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text(t("Apri nel browser", "Open in browser")) },
+                                        leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                                        onClick = {
+                                            menuOpen = false
+                                            openInBrowser(ctx, web?.url ?: r?.url)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    )
+                }
+                if (!barVisible) Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
+            }
         }
     ) { padding ->
-        val r = resolved
-        if (r == null) {
-            Box(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator()
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            key(webKey) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { c ->
+                        WebView(c).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.loadWithOverviewMode = true
+                            settings.useWideViewPort = true
+                            settings.builtInZoomControls = true
+                            settings.displayZoomControls = false
+                            settings.mediaPlaybackRequiresUserGesture = false
+                            settings.javaScriptCanOpenWindowsAutomatically = true
+                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                            settings.setSupportMultipleWindows(false)
+                            // Si presenta come Chrome normale: alcuni siti rifiutano le WebView
+                            settings.userAgentString = settings.userAgentString
+                                .replace("; wv)", ")")
+                                .replace(Regex("Version/[\\d.]+ "), "")
+                            CookieManager.getInstance().setAcceptCookie(true)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                    val scheme = request.url.scheme?.lowercase() ?: return false
+                                    if (scheme in listOf("http", "https", "about", "data", "blob", "javascript")) return false
+                                    openOtherScheme(view.context, request.url)
+                                    return true
+                                }
+
+                                override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                                    pageError = null
+                                }
+
+                                override fun onPageFinished(view: WebView, url: String?) {
+                                    CookieManager.getInstance().flush()
+                                }
+
+                                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                                    if (!request.isForMainFrame) return
+                                    val desc = error.description?.toString() ?: ""
+                                    if (desc.contains("ERR_ABORTED")) return
+                                    failedUrl = request.url.toString()
+                                    pageError = desc.ifBlank { t("Errore", "Error") + " ${error.errorCode}" }
+                                }
+
+                                override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+                                    val host = Uri.parse(error.url).host ?: ""
+                                    val pending = sslAsk
+                                    when {
+                                        host in trustedHosts -> handler.proceed()
+                                        NetworkSwitch.isPrivateHost(host) -> when {
+                                            pending == null -> sslAsk = SslAsk(host).also { it.handlers.add(handler) }
+                                            pending.host == host -> pending.handlers.add(handler)
+                                            else -> handler.cancel()
+                                        }
+                                        else -> {
+                                            handler.cancel()
+                                            if (host == Uri.parse(view.url ?: "").host) {
+                                                failedUrl = error.url
+                                                pageError = t(
+                                                    "Il certificato HTTPS di $host non è valido: per sicurezza la pagina non è stata aperta.",
+                                                    "The HTTPS certificate of $host is not valid: the page was not opened for safety."
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String, realm: String?) {
+                                    authAsk = AuthAsk(handler, host, realm)
+                                }
+
+                                // Se il motore della pagina si chiude, ricrea la WebView invece di far chiudere l'app
+                                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                                    webKey++
+                                    return true
+                                }
+                            }
+
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onProgressChanged(view: WebView, newProgress: Int) {
+                                    progress = newProgress
+                                }
+
+                                override fun onShowFileChooser(
+                                    view: WebView?,
+                                    callback: ValueCallback<Array<Uri>>?,
+                                    params: FileChooserParams?
+                                ): Boolean {
+                                    pickFiles(callback)
+                                    return true
+                                }
+
+                                // Video a schermo intero (es. Jellyfin)
+                                override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                                    fullView = view
+                                    fullCallback = callback
+                                    barVisible = false
+                                }
+
+                                override fun onHideCustomView() {
+                                    fullView = null
+                                    fullCallback = null
+                                    barVisible = true
+                                }
+                            }
+
+                            setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+                                try {
+                                    val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+                                    val request = DownloadManager.Request(Uri.parse(url))
+                                        .setMimeType(mimeType)
+                                        .setTitle(fileName)
+                                        .addRequestHeader("User-Agent", userAgent)
+                                        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                                        .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                                    CookieManager.getInstance().getCookie(url)?.let {
+                                        request.addRequestHeader("cookie", it)
+                                    }
+                                    c.getSystemService(DownloadManager::class.java).enqueue(request)
+                                    Toast.makeText(c, t("Download avviato: ", "Download started: ") + fileName, Toast.LENGTH_SHORT).show()
+                                } catch (e: Exception) {
+                                    Toast.makeText(
+                                        c,
+                                        t("Questo file non si può scaricare da qui: prova «Apri nel browser».", "This file cannot be downloaded here: try \"Open in browser\"."),
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+
+                            // Nasconde/mostra la barra in alto secondo la direzione del dito (funziona anche
+                            // con le pagine che scorrono al loro interno, come Immich)
+                            val threshold = 40 * c.resources.displayMetrics.density
+                            var lastY = 0f
+                            var acc = 0f
+                            setOnTouchListener { _, ev ->
+                                when (ev.actionMasked) {
+                                    MotionEvent.ACTION_DOWN -> {
+                                        lastY = ev.rawY
+                                        acc = 0f
+                                    }
+                                    MotionEvent.ACTION_MOVE -> {
+                                        val dy = ev.rawY - lastY
+                                        lastY = ev.rawY
+                                        acc = if (acc * dy < 0) dy else acc + dy
+                                        if (acc < -threshold && barVisible) {
+                                            barVisible = false
+                                            acc = 0f
+                                        } else if (acc > threshold && !barVisible && fullView == null) {
+                                            barVisible = true
+                                            acc = 0f
+                                        }
+                                    }
+                                }
+                                false
+                            }
+
+                            // Tasto "avanti" (tastiera o mouse collegati al telefono)
+                            setOnKeyListener { _, keyCode, ev ->
+                                if (keyCode == KeyEvent.KEYCODE_FORWARD && ev.action == KeyEvent.ACTION_UP && canGoForward()) {
+                                    goForward()
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+
+                            web = this
+                        }
+                    },
+                    update = { v ->
+                        if (r != null && v.tag != r.url) {
+                            v.tag = r.url
+                            pageError = null
+                            failedUrl = null
+                            v.loadUrl(r.url)
+                        }
+                    },
+                    onRelease = { v ->
+                        if (web === v) web = null
+                        v.stopLoading()
+                        v.destroy()
+                    }
+                )
             }
-        } else {
-            AndroidView(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                factory = { c ->
-                    WebView(c).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        webViewClient = WebViewClient()
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onShowFileChooser(
-                                view: WebView?,
-                                callback: ValueCallback<Array<Uri>>?,
-                                params: FileChooserParams?
-                            ): Boolean {
-                                onPickFiles(callback)
-                                return true
-                            }
-                        }
-                        setDownloadListener { url, _, contentDisposition, mimeType, _ ->
-                            val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
-                            val request = DownloadManager.Request(Uri.parse(url))
-                                .setMimeType(mimeType)
-                                .setTitle(fileName)
-                                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-                            CookieManager.getInstance().getCookie(url)?.let {
-                                request.addRequestHeader("cookie", it)
-                            }
-                            c.getSystemService(DownloadManager::class.java).enqueue(request)
-                        }
-                        web = this
-                    }
-                },
-                update = { v ->
-                    if (v.tag != r.url) {
-                        v.tag = r.url
-                        v.loadUrl(r.url)
-                    }
+
+            if (r == null) {
+                Box(
+                    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator()
                 }
-            )
+            } else if (progress in 1..99) {
+                LinearProgressIndicator(
+                    progress = { progress / 100f },
+                    modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter)
+                )
+            }
+
+            // Mai una pagina bianca: se la pagina non si apre, spiega perché e propone cosa fare
+            pageError?.let { msg ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                        .verticalScroll(rememberScrollState())
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(t("La pagina non si è aperta", "The page did not open"), style = MaterialTheme.typography.titleMedium)
+                    Text(msg, style = MaterialTheme.typography.bodyMedium)
+                    Text(failedUrl ?: r?.url ?: "", style = MaterialTheme.typography.bodySmall)
+                    Button(onClick = { retry() }, modifier = Modifier.fillMaxWidth()) { Text(t("Riprova", "Retry")) }
+                    if (entry.internalUrl.isNotBlank() && r != null) {
+                        OutlinedButton(
+                            onClick = {
+                                pageError = null
+                                force = !r.internal
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                if (r.internal) t("Usa l'indirizzo esterno", "Use external address")
+                                else t("Usa l'indirizzo interno", "Use internal address")
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { openInBrowser(ctx, failedUrl ?: r?.url) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(t("Apri nel browser", "Open in browser")) }
+                }
+            }
+
+            fullView?.let { fv ->
+                key(fv) {
+                    AndroidView(factory = { fv }, modifier = Modifier.fillMaxSize().background(Color.Black))
+                }
+            }
         }
+    }
+
+    sslAsk?.let { a ->
+        AlertDialog(
+            onDismissRequest = { },
+            title = { Text(t("Certificato non verificato", "Unverified certificate")) },
+            text = {
+                Text(
+                    t(
+                        "Il server ${a.host} usa un certificato HTTPS fatto in proprio (normale per i server di casa). Continua solo se è il tuo server.",
+                        "The server ${a.host} uses a self-made HTTPS certificate (normal for home servers). Continue only if it is your server."
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    trustedHosts.add(a.host)
+                    a.handlers.forEach { it.proceed() }
+                    sslAsk = null
+                }) { Text(t("Continua", "Continue")) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    a.handlers.forEach { it.cancel() }
+                    sslAsk = null
+                    pageError = t("Apertura annullata: certificato non accettato.", "Cancelled: certificate not accepted.")
+                }) { Text(t("Annulla", "Cancel")) }
+            }
+        )
+    }
+
+    authAsk?.let { a ->
+        var user by remember(a) { mutableStateOf("") }
+        var pass by remember(a) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { },
+            title = { Text(t("Accesso richiesto", "Sign-in required")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(a.host + (a.realm?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = user,
+                        onValueChange = { user = it },
+                        label = { Text(t("Utente", "Username")) },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = pass,
+                        onValueChange = { pass = it },
+                        label = { Text("Password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    a.handler.proceed(user, pass)
+                    authAsk = null
+                }) { Text(t("Accedi", "Sign in")) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    a.handler.cancel()
+                    authAsk = null
+                }) { Text(t("Annulla", "Cancel")) }
+            }
+        )
     }
 }

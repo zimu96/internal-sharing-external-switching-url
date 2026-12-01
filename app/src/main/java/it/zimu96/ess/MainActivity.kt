@@ -3,6 +3,7 @@ package it.zimu96.ess
 import android.Manifest
 import android.net.Uri
 import android.os.Bundle
+import android.webkit.CookieManager
 import android.webkit.ValueCallback
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -13,12 +14,20 @@ class MainActivity : ComponentActivity() {
     // Callback del selettore file della WebView, da completare quando l'utente sceglie i file
     private var pendingFiles: ValueCallback<Array<Uri>>? = null
 
+    // Cosa fare dopo la risposta alla richiesta del permesso di posizione
+    private var pendingLocation: ((Boolean) -> Unit)? = null
+
     private val filePicker = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         pendingFiles?.onReceiveValue(uris.toTypedArray())
         pendingFiles = null
     }
 
-    private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    // Da Android 12 la posizione precisa va chiesta insieme a quella approssimativa, altrimenti Android ignora la richiesta
+    private val locationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+            pendingLocation?.invoke(result.values.any { it })
+            pendingLocation = null
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -31,10 +40,19 @@ class MainActivity : ComponentActivity() {
                     pendingFiles = callback
                     filePicker.launch("*/*")
                 },
-                onRequestLocation = {
-                    locationPermission.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                onRequestLocation = { onResult ->
+                    pendingLocation = onResult
+                    locationPermission.launch(
+                        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                    )
                 }
             )
         }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // Salva subito i cookie, così i login restano anche se Android chiude l'app
+        CookieManager.getInstance().flush()
     }
 }
