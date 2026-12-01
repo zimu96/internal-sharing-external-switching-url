@@ -66,6 +66,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -123,6 +124,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -226,8 +228,14 @@ fun AppRoot(
     onChooseDestination: (String, String, (Uri?) -> Unit) -> Unit,
     onPickFolder: ((Uri?) -> Unit) -> Unit,
     onRequestLocation: ((Boolean) -> Unit) -> Unit,
-    onRequestNotifications: ((Boolean) -> Unit) -> Unit
+    onRequestNotifications: ((Boolean) -> Unit) -> Unit,
+    // Indirizzo da aprire subito (scorciatoia sulla schermata Home); onEntryOpened lo segna come fatto
+    openEntry: String? = null,
+    onEntryOpened: () -> Unit = {},
+    // Finestre dell'app sopra le schermate (es. scelta della cartella da caricare)
+    overlay: @Composable () -> Unit = {}
 ) {
+    val ctx = LocalContext.current
     var themeMode by remember { mutableStateOf(store.theme()) }
     var langMode by remember { mutableStateOf(store.lang()) }
     var entries by remember { mutableStateOf(store.load()) }
@@ -250,10 +258,21 @@ fun AppRoot(
             }
         }
     }
-    // All'avvio si apre l'indirizzo predefinito, se c'è; altrimenti l'elenco
+    // All'avvio si apre l'indirizzo della scorciatoia o quello predefinito, se c'è; altrimenti l'elenco
     var screen by remember {
-        mutableStateOf<Screen>(entries.firstOrNull { it.id == defaultId }?.let { Screen.Viewer(it) } ?: Screen.Home)
+        mutableStateOf<Screen>(
+            (entries.firstOrNull { it.id == openEntry } ?: entries.firstOrNull { it.id == defaultId })?.let { Screen.Viewer(it) }
+                ?: Screen.Home
+        )
     }
+    // Scorciatoia toccata con l'app già aperta: passa a quell'indirizzo
+    LaunchedEffect(openEntry) {
+        val id = openEntry ?: return@LaunchedEffect
+        entries.firstOrNull { it.id == id }?.let { screen = Screen.Viewer(it) }
+        onEntryOpened()
+    }
+    // Indirizzi che compaiono tenendo premuta l'icona dell'app
+    LaunchedEffect(entries) { Shortcuts.refreshList(ctx, entries) }
     var toDelete by remember { mutableStateOf<Entry?>(null) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -273,6 +292,8 @@ fun AppRoot(
     fun deleteEntry(e: Entry) {
         entries = entries.filterNot { it.id == e.id }
         store.save(entries)
+        Shortcuts.removed(ctx, e)
+        SiteIcons.forget(ctx, e)
         if (defaultId == e.id) setDefault(null)
         val s = screen
         if ((s is Screen.Viewer && s.entry.id == e.id) || (s is Screen.Edit && s.entry?.id == e.id)) screen = Screen.Home
@@ -335,6 +356,7 @@ fun AppRoot(
                                             isDefault = e.id == defaultId,
                                             onEdit = { go(Screen.Edit(e)) },
                                             onToggleDefault = { setDefault(if (defaultId == e.id) null else e.id) },
+                                            onShortcut = { Shortcuts.pin(ctx, e) },
                                             onDelete = { toDelete = e }
                                         )
                                     },
@@ -372,6 +394,7 @@ fun AppRoot(
                             onOpen = { screen = Screen.Viewer(it) },
                             onEdit = { screen = Screen.Edit(it) },
                             onToggleDefault = { e -> setDefault(if (defaultId == e.id) null else e.id) },
+                            onShortcut = { Shortcuts.pin(ctx, it) },
                             onDelete = { toDelete = it }
                         )
 
@@ -415,6 +438,7 @@ fun AppRoot(
                                     entries + e
                                 }
                                 store.save(entries)
+                                Shortcuts.updatePinned(ctx, e)
                                 if (startHere) setDefault(e.id) else if (defaultId == e.id) setDefault(null)
                                 screen = Screen.Home
                             },
@@ -452,6 +476,8 @@ fun AppRoot(
                     dismissButton = { TextButton(onClick = { toDelete = null }) { Text(tr("Annulla", "Cancel")) } }
                 )
             }
+
+            overlay()
         }
     }
 }
@@ -460,8 +486,10 @@ fun AppRoot(
 
 @Composable
 fun EntryIcon(entry: Entry, sizeDp: Int) {
-    val icon by produceState<ImageBitmap?>(initialValue = null, entry.externalUrl, entry.internalUrl) {
-        value = withContext(Dispatchers.IO) { NetworkSwitch.fetchFavicon(entry) }
+    // Sempre la stessa icona (salvata la prima volta), uguale a quella delle scorciatoie sulla Home
+    val ctx = LocalContext.current
+    val icon by produceState<ImageBitmap?>(initialValue = null, entry.id, entry.externalUrl, entry.internalUrl) {
+        value = withContext(Dispatchers.IO) { SiteIcons.get(ctx, entry)?.asImageBitmap() }
     }
     val bmp = icon
     if (bmp != null) {
@@ -495,12 +523,13 @@ private fun EntryLabel(entry: Entry, isDefault: Boolean) {
     }
 }
 
-/** Menu ⋮ di un indirizzo: modifica, apri all'avvio, elimina. */
+/** Menu ⋮ di un indirizzo: modifica, apri all'avvio, scorciatoia sulla Home, elimina. */
 @Composable
 private fun EntryMenu(
     isDefault: Boolean,
     onEdit: () -> Unit,
     onToggleDefault: () -> Unit,
+    onShortcut: () -> Unit,
     onDelete: () -> Unit
 ) {
     var open by remember { mutableStateOf(false) }
@@ -531,6 +560,14 @@ private fun EntryMenu(
                 }
             )
             DropdownMenuItem(
+                text = { Text(tr("Aggiungi alla schermata Home", "Add to Home screen")) },
+                leadingIcon = { Icon(Icons.Default.Home, contentDescription = null) },
+                onClick = {
+                    open = false
+                    onShortcut()
+                }
+            )
+            DropdownMenuItem(
                 text = { Text(tr("Elimina", "Delete")) },
                 leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
                 onClick = {
@@ -554,6 +591,7 @@ fun HomeScreen(
     onOpen: (Entry) -> Unit,
     onEdit: (Entry) -> Unit,
     onToggleDefault: (Entry) -> Unit,
+    onShortcut: (Entry) -> Unit,
     onDelete: (Entry) -> Unit
 ) {
     val note = tr(NOTE_IT, NOTE_EN)
@@ -615,6 +653,7 @@ fun HomeScreen(
                                 isDefault = isDefault,
                                 onEdit = { onEdit(e) },
                                 onToggleDefault = { onToggleDefault(e) },
+                                onShortcut = { onShortcut(e) },
                                 onDelete = { onDelete(e) }
                             )
                         }
@@ -701,6 +740,7 @@ fun SettingsScreen(
     val locPerm = remember(check) { NetworkSwitch.hasLocationPermission(ctx) }
     val locOn = remember(check) { NetworkSwitch.isLocationOn(ctx) }
     val notifOn = remember(check) { WebNotifications.allowed(ctx) }
+    val allFilesOn = remember(check) { FolderUpload.hasAllFiles(ctx) }
     // Dopo un rifiuto Android non mostra più la richiesta: allora il tasto apre le impostazioni dell'app
     var asked by remember { mutableStateOf(setOf<String>()) }
     fun ask(what: String, request: (((Boolean) -> Unit) -> Unit)) {
@@ -809,6 +849,18 @@ fun SettingsScreen(
                 status = if (notifOn) granted else notGranted,
                 button = tr("Concedi", "Allow"),
                 onClick = { ask("notif", onRequestNotifications) }
+            )
+            PermissionRow(
+                icon = Icons.AutoMirrored.Filled.List,
+                title = tr("Accesso a tutti i file", "All files access"),
+                why = tr(
+                    "Facoltativa. Per caricare cartelle intere senza premere «Consenti» ogni volta: scegli la cartella da un elenco dell'app (memoria e scheda SD). Le pagine ricevono solo i file della cartella che scegli tu.",
+                    "Optional. To upload whole folders without pressing «Allow» every time: pick the folder from the app's own list (storage and SD card). Pages only receive the files of the folder you choose."
+                ),
+                ok = allFilesOn,
+                status = if (allFilesOn) granted else notGranted,
+                button = tr("Concedi", "Allow"),
+                onClick = { FolderUpload.openAllFilesSettings(ctx) }
             )
             TextButton(onClick = {
                 openAndroidSettings(ctx, android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true)

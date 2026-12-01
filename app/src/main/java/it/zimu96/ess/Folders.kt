@@ -1,12 +1,21 @@
 package it.zimu96.ess
 
+import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.os.SystemClock
+import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import android.provider.Settings
 import android.webkit.JavascriptInterface
+import androidx.core.content.ContextCompat
 import org.json.JSONArray
+import java.io.File
 
 /**
  * Caricamento di una cartella intera, con le sottocartelle.
@@ -76,6 +85,86 @@ object FolderUpload {
             }
         }
         return out.sortedBy { it.second.lowercase() }
+    }
+
+    // ---------- "Accesso a tutti i file": cartelle scelte dentro l'app, senza il «Consenti» di Android ----------
+
+    fun hasAllFiles(ctx: Context): Boolean =
+        if (Build.VERSION.SDK_INT >= 30) {
+            Environment.isExternalStorageManager()
+        } else {
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        }
+
+    /** Apre la pagina di Android dove si attiva "Accesso a tutti i file" per questa app. */
+    fun openAllFilesSettings(ctx: Context) {
+        val pkg = Uri.fromParts("package", ctx.packageName, null)
+        val tries = if (Build.VERSION.SDK_INT >= 30) {
+            listOf(
+                Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkg),
+                Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)
+            )
+        } else {
+            listOf(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg))
+        }
+        for (i in tries) {
+            try {
+                ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return
+            } catch (e: Exception) {
+                // pagina non disponibile su questo telefono: prova la prossima
+            }
+        }
+    }
+
+    /** Memoria interna e schede SD inserite. */
+    fun storageRoots(ctx: Context): List<Pair<String, File>> {
+        val out = mutableListOf<Pair<String, File>>()
+        out.add((if (Downloads.italian(ctx)) "Memoria interna" else "Internal storage") to Environment.getExternalStorageDirectory())
+        if (Build.VERSION.SDK_INT >= 30) {
+            val sm = ctx.getSystemService(StorageManager::class.java)
+            sm?.storageVolumes?.filter { !it.isPrimary && it.state == Environment.MEDIA_MOUNTED }?.forEach { v ->
+                v.directory?.let { out.add(v.getDescription(ctx) to it) }
+            }
+        } else {
+            ctx.getExternalFilesDirs(null).drop(1).filterNotNull().forEach { f ->
+                out.add((if (Downloads.italian(ctx)) "Scheda SD" else "SD card") to File(f.absolutePath.substringBefore("/Android/data/")))
+            }
+        }
+        return out
+    }
+
+    /** Sottocartelle visibili (senza quelle nascoste che iniziano con il punto). */
+    fun subfolders(dir: File): List<File> =
+        dir.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }?.sortedBy { it.name.lowercase() } ?: emptyList()
+
+    /** Tutti i file della cartella e delle sottocartelle, letti direttamente (serve "Accesso a tutti i file"). */
+    fun listDir(dir: File): List<Pair<Uri, String>> =
+        dir.walkTopDown()
+            .filter { it.isFile && it.canRead() }
+            .map { Uri.fromFile(it) to dir.name + "/" + it.relativeTo(dir).invariantSeparatorsPath }
+            .sortedBy { it.second.lowercase() }
+            .toList()
+
+    /** Percorso leggibile, es. "Memoria interna/DCIM/Camera". */
+    fun label(dir: File, roots: List<Pair<String, File>>): String {
+        val root = roots.firstOrNull { dir.path == it.second.path || dir.path.startsWith(it.second.path + "/") }
+            ?: return dir.path
+        return root.first + dir.path.removePrefix(root.second.path)
+    }
+
+    /** Nome leggibile di una cartella consentita con la scelta di Android. */
+    fun treeLabel(ctx: Context, tree: Uri): String {
+        if (tree.authority == "com.android.externalstorage.documents") return Downloads.folderLabel(ctx, tree)
+        return try {
+            ctx.contentResolver.query(
+                DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)),
+                arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null
+            )?.use { if (it.moveToFirst()) it.getString(0) else null } ?: Downloads.folderLabel(ctx, tree)
+        } catch (e: Exception) {
+            Downloads.folderLabel(ctx, tree)
+        }
     }
 
     /**

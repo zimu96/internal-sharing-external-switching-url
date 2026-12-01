@@ -17,9 +17,16 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import java.io.File
 
 /** Scelta di una cartella intera (valore di Android, pubblico solo dalle versioni più nuove). */
 private const val MODE_OPEN_FOLDER = 2
+
+/** Quante cartelle consentite ricordare per il caricamento. */
+private const val MAX_UPLOAD_FOLDERS = 8
 
 class MainActivity : ComponentActivity() {
 
@@ -48,17 +55,30 @@ class MainActivity : ComponentActivity() {
         cb.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
     }
 
-    // Cartella intera con le sottocartelle: l'app elenca i file e passa alla pagina anche il loro percorso
+    // Indirizzo da aprire, arrivato da una scorciatoia sulla schermata Home
+    private var openEntry by mutableStateOf<String?>(null)
+
+    // Finestra dell'app per scegliere la cartella da caricare, e cartelle già consentite
+    private var folderChoice by mutableStateOf(false)
+    private var uploadFolders by mutableStateOf<List<Uri>>(emptyList())
+
+    // Cartella intera con le sottocartelle scelta con Android: l'app se la ricorda (niente «Consenti» la prossima volta)
     private val folderUploadPicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
-        val cb = pendingFiles ?: return@registerForActivityResult
-        pendingFiles = null
         if (tree == null) {
-            cb.onReceiveValue(null)
-            return@registerForActivityResult
+            cancelFiles()
+        } else {
+            rememberUploadFolder(tree)
+            uploadFolder { FolderUpload.list(this, tree) }
         }
+    }
+
+    /** Elenca i file in sottofondo e li passa alla pagina, con il loro percorso. */
+    private fun uploadFolder(list: () -> List<Pair<Uri, String>>) {
+        val cb = pendingFiles ?: return
+        pendingFiles = null
         Thread {
             val found = try {
-                FolderUpload.list(this, tree)
+                list()
             } catch (e: Exception) {
                 Log.w("ISESU", "cartella non letta: $e")
                 emptyList()
@@ -72,6 +92,53 @@ class MainActivity : ComponentActivity() {
                 cb.onReceiveValue(if (found.isEmpty()) null else found.map { it.first }.toTypedArray())
             }
         }.start()
+    }
+
+    private fun cancelFiles() {
+        pendingFiles?.onReceiveValue(null)
+        pendingFiles = null
+    }
+
+    private fun openFolderPicker() {
+        try {
+            folderUploadPicker.launch(null)
+        } catch (e: Exception) {
+            cancelFiles()
+        }
+    }
+
+    /** Cartelle consentite in passato e ancora valide (Android può togliere il permesso). */
+    private fun loadUploadFolders(): List<Uri> {
+        val granted = contentResolver.persistedUriPermissions.filter { it.isReadPermission }.map { it.uri }.toSet()
+        return store.uploadFolders().filter { it in granted }
+    }
+
+    private fun releaseUploadFolder(uri: Uri) {
+        if (uri == store.downloadFolder()) return // serve ancora per i download
+        try {
+            contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (e: Exception) {
+            // già tolto
+        }
+    }
+
+    private fun rememberUploadFolder(tree: Uri) {
+        try {
+            contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (e: Exception) {
+            Log.w("ISESU", "permesso cartella non salvato: $e")
+            return
+        }
+        val all = listOf(tree) + loadUploadFolders().filter { it != tree }
+        all.drop(MAX_UPLOAD_FOLDERS).forEach { releaseUploadFolder(it) }
+        uploadFolders = all.take(MAX_UPLOAD_FOLDERS)
+        store.setUploadFolders(uploadFolders)
+    }
+
+    private fun forgetUploadFolder(tree: Uri) {
+        releaseUploadFolder(tree)
+        uploadFolders = uploadFolders.filter { it != tree }
+        store.setUploadFolders(uploadFolders)
     }
 
     // "Salva come": l'utente sceglie cartella e nome del file da scaricare
@@ -123,9 +190,12 @@ class MainActivity : ComponentActivity() {
         WebNotifications.ensureChannel(this)
         Downloads.ensureChannels(this)
         store = Store(this)
+        openEntry = intent?.getStringExtra(Shortcuts.EXTRA_ENTRY)
         setContent {
             AppRoot(
                 store = store,
+                openEntry = openEntry,
+                onEntryOpened = { openEntry = null },
                 onPickFiles = { callback, params -> pickFiles(callback, params) },
                 onChooseDestination = { name, mime, onResult -> chooseDestination(name, mime, onResult) },
                 onPickFolder = { onResult ->
@@ -144,6 +214,32 @@ class MainActivity : ComponentActivity() {
                         notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                     } else {
                         onResult(WebNotifications.allowed(this))
+                    }
+                },
+                overlay = {
+                    if (folderChoice) {
+                        FolderUploadDialog(
+                            allFiles = FolderUpload.hasAllFiles(this@MainActivity),
+                            remembered = uploadFolders,
+                            onDir = { dir: File ->
+                                folderChoice = false
+                                uploadFolder { FolderUpload.listDir(dir) }
+                            },
+                            onTree = { tree ->
+                                folderChoice = false
+                                rememberUploadFolder(tree)
+                                uploadFolder { FolderUpload.list(this@MainActivity, tree) }
+                            },
+                            onForget = { forgetUploadFolder(it) },
+                            onAndroidPicker = {
+                                folderChoice = false
+                                openFolderPicker()
+                            },
+                            onCancel = {
+                                folderChoice = false
+                                cancelFiles()
+                            }
+                        )
                     }
                 }
             )
@@ -174,12 +270,9 @@ class MainActivity : ComponentActivity() {
         FolderUpload.clearPaths()
         Log.i("ISESU", "scelta file: modo $mode${if (folder) " (cartella)" else ""}, tipi ${params?.acceptTypes?.joinToString()}")
         if (folder) {
-            try {
-                folderUploadPicker.launch(null)
-            } catch (e: Exception) {
-                pendingFiles?.onReceiveValue(null)
-                pendingFiles = null
-            }
+            uploadFolders = loadUploadFolders()
+            // Con "Accesso a tutti i file" o cartelle già consentite: scelta dentro l'app, senza «Consenti»
+            if (FolderUpload.hasAllFiles(this) || uploadFolders.isNotEmpty()) folderChoice = true else openFolderPicker()
             return
         }
         val intent = when (mode) {
@@ -256,6 +349,13 @@ class MainActivity : ComponentActivity() {
             pendingDest = null
             onResult(null)
         }
+    }
+
+    // Scorciatoia toccata con l'app già aperta
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(Shortcuts.EXTRA_ENTRY)?.let { openEntry = it }
     }
 
     override fun onPause() {

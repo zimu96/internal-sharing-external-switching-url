@@ -118,4 +118,14 @@ class Store(context: Context) {
         if (uri == null) edit.remove("download_folder") else edit.putString("download_folder", uri.toString())
         edit.apply()
     }
+
+    /** Cartelle già consentite per il caricamento (la più recente per prima). */
+    fun uploadFolders(): List<Uri> {
+        val arr = JSONArray(prefs.getString("upload_folders", "[]") ?: "[]")
+        return (0 until arr.length()).map { Uri.parse(arr.getString(it)) }
+    }
+
+    fun setUploadFolders(list: List<Uri>) {
+        prefs.edit().putString("upload_folders", JSONArray(list.map { it.toString() }).toString()).apply()
+    }
 }

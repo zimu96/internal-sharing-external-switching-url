@@ -23,9 +23,11 @@ App Android che apre un servizio self-hosted (FileBrowser,ecc.) con l'indirizzo 
 - Tasto indietro di Android: pagina precedente; dalla prima pagina torna all'elenco.
 - Se una pagina non si apre compare il motivo con i pulsanti Riprova, usa l'altro indirizzo, apri nel browser (mai pagina bianca).
 - Server di casa con certificato HTTPS fatto in proprio: l'app chiede se fidarsi. Pagine con utente e password del browser: l'app li chiede.
-- **Caricare file**: il tasto di caricamento della pagina apre la scelta file di Android (telefono, scheda SD, Drive, altre app), anche più file insieme. Se la pagina chiede una cartella intera (es. "Carica cartella" di FileBrowser), si sceglie la cartella di Android e vengono caricati tutti i file con le sottocartelle, mantenendo la struttura.
+- **Caricare file**: il tasto di caricamento della pagina apre la scelta file di Android (telefono, scheda SD, Drive, altre app), anche più file insieme. Se la pagina chiede una cartella intera (es. "Carica cartella" di FileBrowser), si sceglie la cartella e vengono caricati tutti i file con le sottocartelle, mantenendo la struttura. Le cartelle consentite restano in un elenco: la volta dopo la ritocchi senza il «Consenti» di Android. Con **Accesso a tutti i file** (Impostazioni → Autorizzazioni, facoltativo) la cartella si sceglie da un elenco dell'app (memoria e scheda SD) e Android non chiede mai niente; le pagine ricevono solo i file della cartella scelta.
 - **Scaricare file**: come le app Android, scegli dove salvare (Impostazioni → File scaricati): chiedi ogni volta ("Salva come"), sempre in Download, oppure sempre in una cartella scelta da te. Il download continua in sottofondo anche con l'app chiusa, con notifica di avanzamento e tasto Annulla; toccando la notifica finale si apre il file. Funziona con l'indirizzo interno ed esterno (usa il login della pagina) e anche con i file creati dalla pagina (blob).
 - Video a schermo intero, link a mail/telefono/app.
+- **Scorciatoie**: menu ⋮ di un indirizzo → **Aggiungi alla schermata Home**: sulla Home del telefono compare l'icona del servizio, un tocco apre l'app direttamente lì. Tenendo premuta l'icona dell'app compaiono i primi indirizzi.
+- **Icone**: ogni indirizzo ha sempre la stessa icona (la più grande che il sito offre, presa una volta e salvata), uguale nell'app e nelle scorciatoie. Si aggiorna solo se cambi gli indirizzi.
 
 ## Aggiungere un indirizzo
 1. Nome del servizio.
@@ -38,7 +40,7 @@ Ogni indirizzo ha la sua rete di casa.
 ## Impostazioni
 - All'avvio apri: l'elenco oppure un indirizzo.
 - File scaricati: dove salvare i download (chiedi ogni volta / cartella Download / cartella scelta).
-- Autorizzazioni: posizione precisa (solo per leggere il nome della Wi-Fi), Posizione del telefono accesa, notifiche. Ognuna mostra se è concessa e ha il tasto per chiederla (compare la richiesta di Android). Se l'hai già rifiutata, il tasto apre le impostazioni di Android dell'app.
+- Autorizzazioni: posizione precisa (solo per leggere il nome della Wi-Fi), Posizione del telefono accesa, notifiche, accesso a tutti i file (facoltativo, per caricare cartelle senza «Consenti»). Ognuna mostra se è concessa e ha il tasto per chiederla (compare la richiesta di Android). Se l'hai già rifiutata, il tasto apre le impostazioni di Android dell'app.
 - Lingua: come il sistema (predefinito), italiano o inglese.
 - Tema: come il sistema (predefinito), bianco (chiaro) o nero (scuro).
 - Crediti: versione e librerie usate.

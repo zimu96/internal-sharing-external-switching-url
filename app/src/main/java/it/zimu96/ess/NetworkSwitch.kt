@@ -3,15 +3,12 @@ package it.zimu96.ess
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
 import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import java.net.HttpURLConnection
 import java.net.URL
 import javax.net.ssl.SSLException
@@ -132,27 +129,6 @@ object NetworkSwitch {
             false,
             if (ita) "Uso l'indirizzo esterno" else "Using the external address"
         )
-    }
-
-    /** Icona del sito: prova /favicon.ico sull'indirizzo esterno, poi su quello interno. */
-    fun fetchFavicon(entry: Entry): ImageBitmap? {
-        for (base in listOf(normalizeUrl(entry.externalUrl, false), normalizeUrl(entry.internalUrl, true))) {
-            if (base.isBlank()) continue
-            try {
-                val u = URL(base)
-                val port = if (u.port != -1) ":${u.port}" else ""
-                val icon = URL("${u.protocol}://${u.host}$port/favicon.ico")
-                val conn = icon.openConnection() as HttpURLConnection
-                conn.connectTimeout = 2000
-                conn.readTimeout = 2000
-                val bmp = conn.inputStream.use { BitmapFactory.decodeStream(it) }
-                conn.disconnect()
-                if (bmp != null) return bmp.asImageBitmap()
-            } catch (e: Exception) {
-                // provo la prossima origine
-            }
-        }
-        return null
     }
 
     /**
