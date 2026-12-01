@@ -78,6 +78,11 @@ Puoi usare, studiare, modificare e ridistribuire l'app, anche facendone un fork.
 
 Copyright © 2026 zimu96.
 
+## Autori
+- **[zimu96](https://github.com/zimu96)**: idea, progetto, prove sul telefono.
+- **[Claude Code](https://claude.com/claude-code)** (Anthropic): scrittura del codice insieme a zimu96. Compare tra i contributori del progetto come **claude**.
+
+Elenco anche nel file [AUTHORS](AUTHORS).
+
 ## Crediti
-Ideata e provata da **zimu96**, scritta insieme a **[Claude Code](https://claude.com/claude-code)** (Anthropic).
 Usa Jetpack Compose, Material 3, AndroidX WebKit e Material Icons (Apache 2.0, compatibili con la GPL) e Android System WebView (Chromium).
