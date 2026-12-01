@@ -3,6 +3,11 @@ name: Build APK
 on:
   push:
   workflow_dispatch:
+    inputs:
+      pubblica:
+        description: "Pubblica l'APK nelle Releases (versione nuova per tutti)"
+        type: boolean
+        default: false
 
 # Due compilazioni ravvicinate: vale solo l'ultima
 concurrency:
@@ -10,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write  # serve per creare le Releases
   actions: write   # serve per cancellare gli APK e le compilazioni vecchie
 
 jobs:
@@ -56,6 +61,26 @@ jobs:
         with:
           name: internal-sharing-external-switching-url
           path: internal-sharing-external-switching-url.apk
+
+      # Solo a mano (Actions → Build APK → Run workflow → «Pubblica»): versione nuova nelle Releases
+      - name: Pubblica nelle Releases
+        if: github.event_name == 'workflow_dispatch' && inputs.pubblica
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: 1.0.${{ github.run_number }}
+        run: |
+          cp internal-sharing-external-switching-url.apk "ISESURL-$VERSION.apk"
+          cat > note.md <<EOT
+          **ISESURL $VERSION** (Internal Sharing External Switching URL)
+
+          Scarica \`ISESURL-$VERSION.apk\` qui sotto e aprilo sul telefono (Android 10 o superiore).
+          Se hai già una versione installata, la nuova si installa sopra senza perdere indirizzi e impostazioni.
+
+          Download \`ISESURL-$VERSION.apk\` below and open it on your phone (Android 10 or later).
+          It installs over a previous version without losing addresses and settings.
+          EOT
+          gh release create "v$VERSION" "ISESURL-$VERSION.apk" \
+            --title "ISESURL $VERSION" --notes-file note.md --target "$GITHUB_SHA" --latest
 
       # Resta solo l'APK appena creato: niente rischio di scaricare quello sbagliato
       - name: Elimina gli APK e le compilazioni vecchie

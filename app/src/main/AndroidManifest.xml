@@ -32,7 +32,7 @@
     </queries>
 
     <application
-        android:label="Internal Sharing External Switching URL"
+        android:label="ISESURL"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"

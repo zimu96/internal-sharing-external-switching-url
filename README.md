@@ -1,18 +1,26 @@
-# Internal Sharing External Switching URL
+# ISESURL
 
-App Android che apre un servizio self-hosted (FileBrowser,ecc.) con l'indirizzo giusto:
+**ISESURL** = **I**nternal **S**haring **E**xternal **S**witching **URL**.
+È la sigla del nome completo: così sta intero sotto l'icona e nei menu di Android.
+
+App Android che apre i tuoi servizi self-hosted (FileBrowser, n8n, ...) con l'indirizzo giusto:
 - sulla rete di casa (Wi-Fi scelta o cavo Ethernet/USB) usa l'indirizzo **interno**;
 - altrove usa l'indirizzo **esterno**;
 - se l'indirizzo interno risponde comunque (VPN, Tailscale), usa quello interno.
 
 **L'app non crea condivisioni verso l'esterno.** Serve solo a scegliere l'indirizzo giusto per un servizio che è già raggiungibile con altri metodi, come Cloudflare Tunnel o Tailscale.
 
+## Scaricare
+Ultima versione: **[Releases](https://github.com/zimu96/internal-sharing-external-switching-url/releases/latest)** → file `ISESURL-x.y.z.apk`.
+Aprilo sul telefono (Android 10 o superiore; la prima volta Android chiede di permettere l'installazione da quella app).
+Le versioni nuove si installano sopra la vecchia senza perdere indirizzi e impostazioni.
+
 ## Navigazione
 - In alto a sinistra: **menu laterale** con **Elenco indirizzi** (torna all'elenco), gli indirizzi (per passare da uno all'altro), il pulsante **Aggiungi indirizzo** e in fondo **Impostazioni** (icona ingranaggio). Con il menu aperto, il tasto indietro di Android chiude il menu.
 - Ogni indirizzo (nel menu laterale e nell'elenco) ha il suo menu ⋮: **Modifica**, **Apri all'avvio dell'app**, **Elimina** (chiede conferma).
 - **Indirizzo predefinito**: quello con la stellina si apre subito quando avvii l'app. Si sceglie dal menu ⋮, dalle Impostazioni o con la casella nella schermata di modifica.
 - In alto a destra: pulsante **+** per aggiungere un indirizzo.
-- Ogni indirizzo mostra l'icona del sito (il file `/favicon.ico`). Se il sito non la fornisce, compare la prima lettera del nome.
+- Ogni indirizzo mostra l'icona del sito. Se il sito non la fornisce, compare la prima lettera del nome.
 - Toccando un indirizzo si apre il browser integrato (Chromium tramite Android System WebView) con l'URL scelto automaticamente.
 
 ## Browser integrato
@@ -47,16 +55,29 @@ Ogni indirizzo ha la sua rete di casa.
 - File scaricati: dove salvare i download (chiedi ogni volta / cartella Download / cartella scelta).
 - Autorizzazioni: posizione precisa (solo per leggere il nome della Wi-Fi), Posizione del telefono accesa, notifiche, accesso a tutti i file (facoltativo, per caricare cartelle senza «Consenti»). Ognuna mostra se è concessa e ha il tasto per chiederla (compare la richiesta di Android). Se l'hai già rifiutata, il tasto apre le impostazioni di Android dell'app.
 - Lingua: come il sistema (predefinito), italiano o inglese.
-- Tema: come il sistema (predefinito), bianco (chiaro) o nero (scuro). Lo seguono anche le pagine dei siti che hanno il tema scuro (es. FileBrowser), le finestre «Invia a…» e «Apri con».
-- Crediti: versione e librerie usate.
+- Tema: come il sistema (predefinito), bianco (chiaro) o nero (scuro). Lo seguono anche le finestre «Invia a…» e «Apri con» e le pagine dei siti che seguono il tema del telefono (i siti con un tema scelto nelle loro impostazioni, come FileBrowser, tengono il loro).
+- Crediti: versione, licenza, codice sorgente e librerie usate.
 
 ## Note
 - Android legge il nome della Wi-Fi solo con il permesso di posizione attivo. Senza permesso l'app usa comunque il controllo di raggiungibilità.
 - Ogni indirizzo ha la sua sessione di login: passando da interno a esterno potresti dover accedere di nuovo.
 - Richiede Android 10 o superiore.
 
-## Build
+## Compilare
 Il progetto si compila con GitHub Actions (`.github/workflows/build.yml`) a ogni modifica caricata, oppure a mano da **Actions → Build APK → Run workflow**.
-- L'APK si scarica dalla sezione **Artifacts** della compilazione: `internal-sharing-external-switching-url.apk`.
-- Dopo ogni compilazione riuscita gli APK e le compilazioni vecchie vengono cancellati: resta solo l'ultimo.
-- L'APK è firmato sempre con la stessa chiave (secret `ISESU_KEYSTORE_B64` e `ISESU_KEYSTORE_PASSWORD`), quindi ogni versione nuova si installa sopra la vecchia senza perdere le impostazioni. Il numero di versione cresce da solo.
+- Ogni compilazione lascia l'APK di prova nella sezione **Artifacts** (resta solo l'ultimo: quelli vecchi vengono cancellati).
+- Con **Run workflow** e la casella **Pubblica** l'APK va anche nelle **Releases** come versione nuova (`ISESURL-1.0.N.apk`).
+- L'APK è firmato sempre con la stessa chiave (secret `ISESU_KEYSTORE_B64` e `ISESU_KEYSTORE_PASSWORD`, mai nel codice), quindi ogni versione nuova si installa sopra la vecchia. Il numero di versione cresce da solo.
+- Chi fa un fork deve usare una sua chiave (stessi nomi dei secret): il suo APK sarà un'app separata dalla mia per Android.
+
+## Licenza
+**GNU GPL v3** (file [LICENSE](LICENSE)), versione 3 o successive.
+Puoi usare, studiare, modificare e ridistribuire l'app, anche facendone un fork. In cambio:
+- le versioni modificate devono restare **aperte**, con il codice sorgente e la **stessa licenza** (quindi anche i fork dei fork);
+- va mantenuto il **riconoscimento dell'autore originale** (zimu96) e la nota di copyright.
+
+Copyright © 2026 zimu96.
+
+## Crediti
+Ideata e provata da **zimu96**, scritta insieme a **[Claude Code](https://claude.com/claude-code)** (Anthropic).
+Usa Jetpack Compose, Material 3, AndroidX WebKit e Material Icons (Apache 2.0, compatibili con la GPL) e Android System WebView (Chromium).

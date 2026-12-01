@@ -166,7 +166,10 @@ import org.json.JSONTokener
 import java.util.Locale
 import java.util.UUID
 
-const val APP_TITLE = "Internal Sharing External Switching URL"
+// Nome breve (sta intero sotto l'icona e nei menu di Android): sigla di Internal Sharing External Switching URL
+const val APP_TITLE = "ISESURL"
+const val APP_FULL_NAME = "Internal Sharing External Switching URL"
+const val APP_SOURCE = "https://github.com/zimu96/internal-sharing-external-switching-url"
 private const val LOG_TAG = "ISESU"
 val APP_VERSION: String get() = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
 
@@ -1346,6 +1349,7 @@ fun SettingsScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CreditsScreen(onMenu: () -> Unit) {
+    val ctx = LocalContext.current
     Scaffold(
         topBar = {
             TopAppBar(
@@ -1366,8 +1370,24 @@ fun CreditsScreen(onMenu: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(APP_TITLE, style = MaterialTheme.typography.titleMedium)
+            Text(APP_FULL_NAME, style = MaterialTheme.typography.bodySmall)
             Text(tr("Versione $APP_VERSION", "Version $APP_VERSION"))
-            Text(tr("Creato da zimu96.", "Created by zimu96."))
+            Text(tr("Creato da zimu96, insieme a Claude Code (Anthropic).", "Created by zimu96, together with Claude Code (Anthropic)."))
+            Text(
+                tr(
+                    "Software libero con licenza GNU GPL v3: puoi usarlo, modificarlo e ridistribuirlo, " +
+                        "ma le versioni modificate devono restare aperte con la stessa licenza e citare l'autore.",
+                    "Free software under the GNU GPL v3: you can use, modify and redistribute it, " +
+                        "but modified versions must stay open under the same license and credit the author."
+                ),
+                style = MaterialTheme.typography.bodySmall
+            )
+            Text(
+                tr("Codice sorgente: ", "Source code: ") + APP_SOURCE,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.clickable { openInBrowser(ctx, APP_SOURCE) }
+            )
             Spacer(Modifier.size(8.dp))
             Text(tr("Librerie e componenti usati:", "Libraries and components used:"), style = MaterialTheme.typography.titleSmall)
             Text("Jetpack Compose e Material 3 (Apache 2.0)")
