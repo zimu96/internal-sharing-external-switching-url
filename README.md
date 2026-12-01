@@ -16,7 +16,7 @@ App Android che apre un servizio self-hosted (FileBrowser,ecc.) con l'indirizzo 
 - Toccando un indirizzo si apre il browser integrato (Chromium tramite Android System WebView) con l'URL scelto automaticamente.
 
 ## Browser integrato
-- Scorrendo la pagina verso il basso si nascondono la barra in alto e le barre di Android (schermo intero); scorrendo verso l'alto tornano.
+- Scorrendo la pagina verso il basso si nasconde la barra dell'app in alto (la barra di Android con orologio e batteria resta); scorrendo verso l'alto torna. Le barre di Android spariscono solo con un video a schermo intero.
 - Pulsante **Ricarica**; nel menu ⋮: **Torna all'elenco**, **Avanti**, **Ricontrolla la rete**, **Usa l'indirizzo interno/esterno**, **Apri nel browser**.
 - **Cambio di rete automatico**: se esci di casa (o rientri) con la pagina aperta, l'app passa da sola all'altro indirizzo restando sulla stessa pagina, senza riavviare l'app. Se una pagina non si apre, prima di mostrare l'errore ricontrolla la rete e riprova una volta da sola.
 - **Notifiche**: se un sito aperto nell'app manda una notifica, arriva come notifica di Android (con l'app aperta o in sottofondo).

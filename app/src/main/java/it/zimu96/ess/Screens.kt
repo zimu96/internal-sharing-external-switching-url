@@ -1253,13 +1253,15 @@ fun ViewerScreen(
         }
     }
 
-    // Schermo intero vero: scorrendo la pagina si nascondono anche le barre di Android
+    // Le barre di Android (orologio, batteria, rete) restano sempre visibili: scorrendo si nasconde
+    // solo la barra dell'app. Spariscono solo con un video a schermo intero.
     val activity = remember(ctx) { ctx.findActivity() }
-    LaunchedEffect(barVisible) {
+    val videoFull = fullView != null
+    LaunchedEffect(videoFull) {
         val window = activity?.window ?: return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(window, hostView)
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (barVisible) {
+        if (!videoFull) {
             controller.show(WindowInsetsCompat.Type.systemBars())
         } else {
             controller.hide(WindowInsetsCompat.Type.systemBars())
