@@ -15,6 +15,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.MediaStore
@@ -30,6 +31,7 @@ import android.widget.Toast
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.net.HttpURLConnection
@@ -49,6 +51,19 @@ import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
 private const val TAG = "ISESU"
+
+/** Nome e icona della sotto-app da cui arriva la notifica (es. FileBrowser Quantum). */
+fun Notification.Builder.fromEntry(ctx: Context, entry: Entry?, icon: Icon? = null): Notification.Builder {
+    if (entry == null) return this
+    setSubText(entry.name)
+    val large = icon ?: try {
+        Icon.createWithBitmap(SiteIcons.badge(ctx, entry))
+    } catch (e: Exception) {
+        null
+    }
+    if (large != null) setLargeIcon(large)
+    return this
+}
 
 /**
  * Download dei file dalle pagine (es. FileBrowser): nome giusto del file, scelta di dove salvarlo,
@@ -183,28 +198,35 @@ object Downloads {
         }
     }
 
-    /** Notifica "download completato": toccandola si apre il file con l'app giusta. */
-    fun notifyDone(ctx: Context, name: String, uri: Uri, mime: String) {
+    fun entryById(ctx: Context, id: String?): Entry? = id?.let { i -> Store(ctx).load().firstOrNull { it.id == i } }
+
+    /**
+     * Notifica "download completato": toccandola si apre il file con l'app scelta
+     * (la prima volta si sceglie, con «Sempre» l'app se la ricorda per quel tipo di file).
+     */
+    fun notifyDone(ctx: Context, name: String, uri: Uri, mime: String, entry: Entry?) {
         val ita = italian(ctx)
         ensureChannels(ctx)
-        val view = Intent(Intent.ACTION_VIEW)
+        val open = Intent(ctx, OpenFileActivity::class.java)
             .setDataAndType(uri, mime)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(OpenWith.EXTRA_NAME, name)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
         val id = uri.toString().hashCode()
-        val pi = PendingIntent.getActivity(ctx, id, view, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val pi = PendingIntent.getActivity(ctx, id, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notification.Builder(ctx, CHANNEL_DONE)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(if (ita) "Download completato" else "Download complete")
             .setContentText(name)
             .setContentIntent(pi)
             .setAutoCancel(true)
+            .fromEntry(ctx, entry)
             .build()
         post(ctx, id, n)
         toast(ctx, (if (ita) "Scaricato: " else "Downloaded: ") + name)
         Log.i(TAG, "download completato: $name")
     }
 
-    fun notifyFailed(ctx: Context, name: String, reason: String?) {
+    fun notifyFailed(ctx: Context, name: String, reason: String?, entry: Entry?) {
         val ita = italian(ctx)
         ensureChannels(ctx)
         val n = Notification.Builder(ctx, CHANNEL_DONE)
@@ -212,6 +234,7 @@ object Downloads {
             .setContentTitle(if (ita) "Download non riuscito" else "Download failed")
             .setContentText(name + (reason?.let { " · $it" } ?: ""))
             .setAutoCancel(true)
+            .fromEntry(ctx, entry)
             .build()
         post(ctx, (name + "errore").hashCode(), n)
         toast(ctx, (if (ita) "Download non riuscito: " else "Download failed: ") + name)
@@ -246,7 +269,8 @@ object Downloads {
         userAgent: String?,
         referer: String?,
         insecureHost: String?,
-        cookie: String?
+        cookie: String?,
+        entry: Entry?
     ) {
         Log.i(TAG, "download: $name")
         when {
@@ -255,7 +279,7 @@ object Downloads {
                 val token = files.begin(dest, name, mime)
                 if (token == null) {
                     finish(ctx, dest, false)
-                    notifyFailed(ctx, name, null)
+                    notifyFailed(ctx, name, null, entry)
                 } else {
                     web.evaluateJavascript(blobScript(url, token), null)
                 }
@@ -263,11 +287,14 @@ object Downloads {
             url.startsWith("data:") -> Thread {
                 val ok = writeDataUrl(ctx, url, dest)
                 finish(ctx, dest, ok)
-                if (ok) notifyDone(ctx, name, dest, mime) else notifyFailed(ctx, name, null)
+                if (ok) notifyDone(ctx, name, dest, mime, entry) else notifyFailed(ctx, name, null, entry)
             }.start()
-            else -> DownloadService.enqueue(ctx, url, dest, name, mime, userAgent, referer, insecureHost, cookie)
+            else -> DownloadService.enqueue(ctx, url, dest, name, mime, userAgent, referer, insecureHost, cookie, entry?.id)
         }
     }
+
+    /** true se l'app sta scaricando qualcosa (allora al cambio di rete la pagina non si ricarica da sola). */
+    fun busy(): Boolean = DownloadService.active.get() > 0 || FilesBridge.active.get() > 0
 
     private fun blobScript(url: String, token: String): String = """
 (async function (u, t) {
@@ -338,16 +365,22 @@ object AuthCache {
 }
 
 /** Riceve dalla pagina i pezzi dei file "blob" e li scrive nel file scelto. */
-class FilesBridge(private val ctx: Context) {
+class FilesBridge(private val ctx: Context, private val entry: Entry?) {
     private class Open(val out: OutputStream, val dest: Uri, val name: String, val mime: String)
 
     private val open = ConcurrentHashMap<String, Open>()
+
+    companion object {
+        /** File che le pagine stanno ancora passando all'app. */
+        val active = AtomicInteger(0)
+    }
 
     fun begin(dest: Uri, name: String, mime: String): String? {
         return try {
             val out = ctx.contentResolver.openOutputStream(dest, "w") ?: return null
             val token = UUID.randomUUID().toString()
             open[token] = Open(out, dest, name, mime)
+            active.incrementAndGet()
             token
         } catch (e: Exception) {
             null
@@ -369,6 +402,7 @@ class FilesBridge(private val ctx: Context) {
     @JavascriptInterface
     fun end(token: String, ok: Boolean, error: String?) {
         val o = open.remove(token) ?: return
+        active.decrementAndGet()
         val good = try {
             o.out.close()
             ok
@@ -376,13 +410,14 @@ class FilesBridge(private val ctx: Context) {
             false
         }
         Downloads.finish(ctx, o.dest, good)
-        if (good) Downloads.notifyDone(ctx, o.name, o.dest, o.mime) else Downloads.notifyFailed(ctx, o.name, error)
+        if (good) Downloads.notifyDone(ctx, o.name, o.dest, o.mime, entry) else Downloads.notifyFailed(ctx, o.name, error, entry)
     }
 }
 
 /**
  * Scarica i file in sottofondo (continua anche se chiudi l'app), uno alla volta,
  * con la notifica di avanzamento e il tasto Annulla.
+ * Se la rete cambia a metà (es. esci di casa) riprende dall'altro indirizzo dal punto in cui era arrivato.
  */
 class DownloadService : Service() {
     private class Job(
@@ -394,10 +429,17 @@ class DownloadService : Service() {
         val userAgent: String?,
         val referer: String?,
         val insecureHost: String?,
-        val cookie: String?
-    )
+        val cookie: String?,
+        val entry: Entry?
+    ) {
+        /** Icona della sotto-app per le notifiche (calcolata una volta). */
+        var icon: Icon? = null
+    }
 
     private class Cancelled : Exception()
+
+    /** Risposta del server che non si risolve riprovando (es. 401, 404). */
+    private class HttpStatus(code: Int) : IOException("HTTP $code")
 
     private val executor = Executors.newSingleThreadExecutor()
     private val pending = AtomicInteger(0)
@@ -430,13 +472,19 @@ class DownloadService : Service() {
             userAgent = intent.getStringExtra(EXTRA_UA),
             referer = intent.getStringExtra(EXTRA_REFERER),
             insecureHost = intent.getStringExtra(EXTRA_INSECURE),
-            cookie = intent.getStringExtra(EXTRA_COOKIE)
+            cookie = intent.getStringExtra(EXTRA_COOKIE),
+            entry = Downloads.entryById(this, intent.getStringExtra(EXTRA_ENTRY))
         )
         Downloads.ensureChannels(this)
-        ServiceCompat.startForeground(this, FG_ID, progress(job, 0, -1), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        ServiceCompat.startForeground(this, FG_ID, progress(job, 0, -1, false), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         pending.incrementAndGet()
+        active.incrementAndGet()
         executor.execute {
-            run(job)
+            try {
+                run(job)
+            } finally {
+                active.decrementAndGet()
+            }
             if (pending.decrementAndGet() == 0) {
                 main.post {
                     if (pending.get() == 0) {
@@ -461,14 +509,16 @@ class DownloadService : Service() {
         super.onDestroy()
     }
 
-    private fun open(job: Job): HttpURLConnection {
-        var current = URL(job.url)
+    /** Apre la connessione a [start]; from > 0 = chiede solo il resto del file (ripresa). */
+    private fun open(job: Job, start: String, from: Long): HttpURLConnection {
+        val startHost = URL(start).host
+        var current = URL(start)
         var hops = 0
         while (true) {
             val conn = current.openConnection() as HttpURLConnection
             conn.instanceFollowRedirects = false
-            conn.connectTimeout = 20000
-            conn.readTimeout = 60000
+            conn.connectTimeout = 15000
+            conn.readTimeout = 45000
             // Certificato fatto in proprio: accettato solo per il server di casa a cui hai già detto di fidarti
             if (conn is HttpsURLConnection && job.insecureHost != null && current.host == job.insecureHost) {
                 conn.sslSocketFactory = trustAll.socketFactory
@@ -476,7 +526,9 @@ class DownloadService : Service() {
             }
             job.userAgent?.let { conn.setRequestProperty("User-Agent", it) }
             job.referer?.let { conn.setRequestProperty("Referer", it) }
-            val cookie = if (hops == 0) {
+            if (from > 0) conn.setRequestProperty("Range", "bytes=$from-")
+            // Cookie del login: quelli passati dalla pagina, oppure quelli salvati per l'altro indirizzo
+            val cookie = if (hops == 0 && start == job.url) {
                 job.cookie
             } else {
                 try {
@@ -496,11 +548,58 @@ class DownloadService : Service() {
                 hops++
                 continue
             }
+            if (code == 416 && from > 0) return conn
             if (code !in 200..299) {
                 conn.disconnect()
-                throw IOException("HTTP $code")
+                if (code == 408 || code == 429 || code >= 500) throw IOException("HTTP $code")
+                throw HttpStatus(code)
+            }
+            // Sull'altro indirizzo risponde un altro sito (es. la pagina di accesso di Cloudflare): non è il file
+            if (start != job.url && !current.host.equals(startHost, ignoreCase = true)) {
+                conn.disconnect()
+                throw HttpStatus(401)
             }
             return conn
+        }
+    }
+
+    /** Totale del file da "Content-Range: bytes 100-999/1000". */
+    private fun rangeTotal(conn: HttpURLConnection): Long? =
+        conn.getHeaderField("Content-Range")?.substringAfterLast('/')?.trim()?.toLongOrNull()
+
+    /**
+     * Indirizzo da cui riprendere dopo un cambio di rete: la stessa pagina sull'altro indirizzo
+     * (interno <-> esterno), se adesso è quello giusto. null = riprova lo stesso.
+     */
+    private fun alternativeUrl(job: Job, url: String): String? {
+        val entry = Downloads.entryById(this, job.entry?.id) ?: return null
+        val bases = listOf(NetworkSwitch.normalizeUrl(entry.internalUrl, true), NetworkSwitch.normalizeUrl(entry.externalUrl, false))
+            .filter { it.isNotBlank() }
+        val old = bases.firstOrNull { url.startsWith(it.trimEnd('/')) } ?: return null
+        val best = try {
+            NetworkSwitch.resolve(this, entry, Downloads.italian(this)).url
+        } catch (e: Exception) {
+            return null
+        }
+        if (best.isBlank() || best.trimEnd('/') == old.trimEnd('/')) return null
+        return NetworkSwitch.switchUrl(url, old, best)
+    }
+
+    private fun show(n: Notification) {
+        try {
+            getSystemService(NotificationManager::class.java).notify(FG_ID, n)
+        } catch (e: SecurityException) {
+            // notifiche non permesse
+        }
+    }
+
+    /** Aspetta un po' prima di riprovare, ma si ferma subito se il download viene annullato. */
+    private fun pause(job: Job, millis: Long) {
+        var left = millis
+        while (left > 0) {
+            if (stopAll || job.id in cancelled) throw Cancelled()
+            Thread.sleep(250)
+            left -= 250
         }
     }
 
@@ -509,35 +608,87 @@ class DownloadService : Service() {
         var wasCancelled = false
         var error: String? = null
         try {
-            val conn = open(job)
-            val total = conn.contentLengthLong
-            val nm = getSystemService(NotificationManager::class.java)
+            // File aperto in modo da poter ripartire da capo se il server non sa riprendere
+            val pfd = try {
+                contentResolver.openFileDescriptor(job.dest, "rwt")
+            } catch (e: Exception) {
+                null
+            }
+            val out: OutputStream = pfd?.let { ParcelFileDescriptor.AutoCloseOutputStream(it) }
+                ?: contentResolver.openOutputStream(job.dest, "w")
+                ?: throw IOException("file non scrivibile")
+            val channel = (out as? FileOutputStream)?.channel
             try {
-                contentResolver.openOutputStream(job.dest, "w")!!.use { out ->
-                    conn.inputStream.use { input ->
-                        val buf = ByteArray(128 * 1024)
-                        var done = 0L
-                        var last = 0L
-                        while (true) {
-                            if (stopAll || job.id in cancelled) throw Cancelled()
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n)
-                            done += n
-                            val now = SystemClock.elapsedRealtime()
-                            if (now - last > 700) {
-                                last = now
-                                try {
-                                    nm.notify(FG_ID, progress(job, done, total))
-                                } catch (e: SecurityException) {
-                                    // notifiche non permesse
+                var url = job.url
+                var done = 0L
+                var total = -1L
+                var lastProgress = SystemClock.elapsedRealtime()
+                while (true) {
+                    if (stopAll || job.id in cancelled) throw Cancelled()
+                    try {
+                        val conn = open(job, url, done)
+                        try {
+                            val code = conn.responseCode
+                            if (code == 416) {
+                                // Il server dice che non manca niente
+                                if (total > 0 && done >= total) break
+                                throw HttpStatus(416)
+                            }
+                            if (done > 0 && code != 206) {
+                                // Il server non sa riprendere: si ricomincia da capo nello stesso file
+                                if (channel == null) throw HttpStatus(code)
+                                Log.i(TAG, "il server non riprende: ricomincio $url")
+                                channel.truncate(0)
+                                channel.position(0)
+                                done = 0
+                            }
+                            val len = conn.contentLengthLong
+                            total = if (code == 206) rangeTotal(conn) ?: (if (len > 0) done + len else total) else len
+                            conn.inputStream.use { input ->
+                                val buf = ByteArray(128 * 1024)
+                                var last = 0L
+                                while (true) {
+                                    if (stopAll || job.id in cancelled) throw Cancelled()
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    out.write(buf, 0, n)
+                                    done += n
+                                    val now = SystemClock.elapsedRealtime()
+                                    lastProgress = now
+                                    if (now - last > 700) {
+                                        last = now
+                                        show(progress(job, done, total, false))
+                                    }
                                 }
                             }
+                        } finally {
+                            conn.disconnect()
+                        }
+                        if (total > 0 && done < total) throw IOException("download interrotto")
+                        break
+                    } catch (e: Cancelled) {
+                        throw e
+                    } catch (e: HttpStatus) {
+                        throw e
+                    } catch (e: IOException) {
+                        // Rete persa o cambiata: aspetta e riprende (anche dall'altro indirizzo) per al massimo 2 minuti
+                        if (SystemClock.elapsedRealtime() - lastProgress > 120_000) throw e
+                        Log.i(TAG, "download interrotto ($e): riprendo da $done byte")
+                        show(progress(job, done, total, true))
+                        pause(job, 4000)
+                        alternativeUrl(job, url)?.let {
+                            Log.i(TAG, "download: passo all'altro indirizzo $it")
+                            url = it
                         }
                     }
                 }
+                out.flush()
             } finally {
-                conn.disconnect()
+                try {
+                    out.close() // chiude anche il file
+                } catch (e: Exception) {
+                    // già chiuso
+                }
             }
             ok = true
         } catch (e: Cancelled) {
@@ -548,13 +699,13 @@ class DownloadService : Service() {
         Downloads.finish(this, job.dest, ok)
         val ita = Downloads.italian(this)
         when {
-            ok -> Downloads.notifyDone(this, job.name, job.dest, job.mime)
+            ok -> Downloads.notifyDone(this, job.name, job.dest, job.mime, job.entry)
             wasCancelled -> Downloads.toast(this, (if (ita) "Download annullato: " else "Download cancelled: ") + job.name)
-            else -> Downloads.notifyFailed(this, job.name, error)
+            else -> Downloads.notifyFailed(this, job.name, error, job.entry)
         }
     }
 
-    private fun progress(job: Job, done: Long, total: Long): Notification {
+    private fun progress(job: Job, done: Long, total: Long, waiting: Boolean): Notification {
         val ita = Downloads.italian(this)
         val cancel = PendingIntent.getService(
             this,
@@ -567,16 +718,29 @@ class DownloadService : Service() {
         } else {
             Formatter.formatShortFileSize(this, done)
         }
-        val waiting = pending.get() - 1
-        val queue = if (waiting > 0) (if (ita) " · altri $waiting in coda" else " · $waiting more queued") else ""
+        val waitingFor = pending.get() - 1
+        val queue = if (waitingFor > 0) (if (ita) " · altri $waitingFor in coda" else " · $waitingFor more queued") else ""
+        val text = if (waiting) {
+            (if (ita) "In attesa della rete… riprende da " else "Waiting for the network… resumes from ") + size
+        } else {
+            size + queue
+        }
+        if (job.entry != null && job.icon == null) {
+            job.icon = try {
+                Icon.createWithBitmap(SiteIcons.badge(this, job.entry))
+            } catch (e: Exception) {
+                null
+            }
+        }
         return Notification.Builder(this, Downloads.CHANNEL_PROGRESS)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(job.name)
-            .setContentText(size + queue)
-            .setProgress(100, if (total > 0) (done * 100 / total).toInt() else 0, total <= 0)
+            .setContentText(text)
+            .setProgress(100, if (total > 0) (done * 100 / total).toInt() else 0, total <= 0 || waiting)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .addAction(Notification.Action.Builder(null as Icon?, if (ita) "Annulla" else "Cancel", cancel).build())
+            .fromEntry(this, job.entry, job.icon)
             .build()
     }
 
@@ -591,7 +755,11 @@ class DownloadService : Service() {
         private const val EXTRA_REFERER = "referer"
         private const val EXTRA_INSECURE = "insicuro"
         private const val EXTRA_COOKIE = "cookie"
+        private const val EXTRA_ENTRY = "indirizzo"
         private val nextId = AtomicInteger(0)
+
+        /** Download in corso o in coda. */
+        val active = AtomicInteger(0)
 
         private val trustAll: SSLContext by lazy {
             SSLContext.getInstance("TLS").apply {
@@ -612,7 +780,8 @@ class DownloadService : Service() {
             userAgent: String?,
             referer: String?,
             insecureHost: String?,
-            cookie: String?
+            cookie: String?,
+            entryId: String?
         ) {
             val i = Intent(ctx, DownloadService::class.java)
                 .setData(dest)
@@ -623,6 +792,7 @@ class DownloadService : Service() {
                 .putExtra(EXTRA_REFERER, referer)
                 .putExtra(EXTRA_INSECURE, insecureHost)
                 .putExtra(EXTRA_COOKIE, cookie)
+                .putExtra(EXTRA_ENTRY, entryId)
             ContextCompat.startForegroundService(ctx, i)
         }
     }

@@ -1,7 +1,9 @@
 package it.zimu96.ess
 
 import android.Manifest
+import android.app.ActivityManager
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -17,9 +19,11 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.pm.ShortcutManagerCompat
 import java.io.File
 
 /** Scelta di una cartella intera (valore di Android, pubblico solo dalle versioni più nuove). */
@@ -28,9 +32,22 @@ private const val MODE_OPEN_FOLDER = 2
 /** Quante cartelle consentite ricordare per il caricamento. */
 private const val MAX_UPLOAD_FOLDERS = 8
 
-class MainActivity : ComponentActivity() {
+/** Di quanti file salvati con «Salva come» tenere il permesso (per aprirli dalla notifica). */
+private const val MAX_SAVED_FILES = 40
+
+/**
+ * L'app con l'elenco degli indirizzi. È anche la base delle sotto-app ([SubAppActivity]):
+ * stessa pagina, ma da sola e senza la barra in alto.
+ */
+open class MainActivity : ComponentActivity() {
+
+    /** Indirizzo della sotto-app, oppure null per l'app normale con l'elenco. */
+    protected open fun subAppId(): String? = null
 
     private lateinit var store: Store
+
+    // File arrivati dal menu Condividi: li riceve il tasto di caricamento della pagina
+    private var sharedFiles by mutableStateOf<List<SharedFile>>(emptyList())
 
     // Cosa fare quando l'utente ha risposto (file scelti, permessi, dove salvare)
     private var pendingFiles: ValueCallback<Array<Uri>>? = null
@@ -144,8 +161,29 @@ class MainActivity : ComponentActivity() {
     // "Salva come": l'utente sceglie cartella e nome del file da scaricare
     private val saveAs = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val uri = if (res.resultCode == RESULT_OK) res.data?.data else null
+        if (uri != null) keepSavedFile(uri)
         pendingDest?.invoke(uri)
         pendingDest = null
+    }
+
+    /** Tiene il permesso sul file salvato, così la notifica lo apre anche dopo (anche dopo un riavvio). */
+    private fun keepSavedFile(uri: Uri) {
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        try {
+            contentResolver.takePersistableUriPermission(uri, flags)
+        } catch (e: Exception) {
+            Log.w("ISESU", "permesso del file salvato non tenuto: $e")
+            return
+        }
+        val all = listOf(uri) + store.savedFiles().filter { it != uri }
+        all.drop(MAX_SAVED_FILES).forEach { old ->
+            try {
+                contentResolver.releasePersistableUriPermission(old, flags)
+            } catch (e: Exception) {
+                // già tolto
+            }
+        }
+        store.setSavedFiles(all.take(MAX_SAVED_FILES))
     }
 
     // Cartella fissa per i download: il permesso resta anche dopo il riavvio del telefono
@@ -190,6 +228,36 @@ class MainActivity : ComponentActivity() {
         WebNotifications.ensureChannel(this)
         Downloads.ensureChannels(this)
         store = Store(this)
+        val sub = subAppId()
+        if (sub != null) {
+            sharedFiles = SubApp.sharedFiles(this, intent)
+            store.load().firstOrNull { it.id == sub }?.let { e ->
+                showInRecents(e)
+                try {
+                    ShortcutManagerCompat.reportShortcutUsed(this, Shortcuts.listId(e))
+                } catch (x: Exception) {
+                    // non importante
+                }
+            }
+            setContent {
+                SubAppRoot(
+                    store = store,
+                    entryId = sub,
+                    sharedFiles = sharedFiles,
+                    onClearShared = { sharedFiles = emptyList() },
+                    onPickFiles = { callback, params -> pickFiles(callback, params) },
+                    onChooseDestination = { name, mime, onResult -> chooseDestination(name, mime, onResult) },
+                    onRequestNotifications = { onResult -> requestNotifications(onResult) },
+                    // Indietro dalla prima pagina: come le altre app, la sotto-app va in sottofondo e resta pronta
+                    onClose = { moveTaskToBack(true) },
+                    onOpenApp = {
+                        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    },
+                    overlay = { FolderOverlay() }
+                )
+            }
+            return
+        }
         openEntry = intent?.getStringExtra(Shortcuts.EXTRA_ENTRY)
         setContent {
             AppRoot(
@@ -208,42 +276,67 @@ class MainActivity : ComponentActivity() {
                         arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
                     )
                 },
-                onRequestNotifications = { onResult ->
-                    if (Build.VERSION.SDK_INT >= 33) {
-                        pendingNotifications = onResult
-                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        onResult(WebNotifications.allowed(this))
-                    }
-                },
-                overlay = {
-                    if (folderChoice) {
-                        FolderUploadDialog(
-                            allFiles = FolderUpload.hasAllFiles(this@MainActivity),
-                            remembered = uploadFolders,
-                            onDir = { dir: File ->
-                                folderChoice = false
-                                uploadFolder { FolderUpload.listDir(dir) }
-                            },
-                            onTree = { tree ->
-                                folderChoice = false
-                                rememberUploadFolder(tree)
-                                uploadFolder { FolderUpload.list(this@MainActivity, tree) }
-                            },
-                            onForget = { forgetUploadFolder(it) },
-                            onAndroidPicker = {
-                                folderChoice = false
-                                openFolderPicker()
-                            },
-                            onCancel = {
-                                folderChoice = false
-                                cancelFiles()
-                            }
-                        )
-                    }
-                }
+                onRequestNotifications = { onResult -> requestNotifications(onResult) },
+                overlay = { FolderOverlay() }
             )
         }
+    }
+
+    private fun requestNotifications(onResult: (Boolean) -> Unit) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            pendingNotifications = onResult
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            onResult(WebNotifications.allowed(this))
+        }
+    }
+
+    /** Nome e icona della sotto-app nella sua scheda delle app recenti. */
+    @Suppress("DEPRECATION")
+    private fun setTask(e: Entry, icon: Bitmap) {
+        try {
+            setTaskDescription(ActivityManager.TaskDescription(e.name, icon))
+        } catch (x: Exception) {
+            // non importante
+        }
+    }
+
+    private fun showInRecents(e: Entry) {
+        setTask(e, SiteIcons.badge(this, e))
+        Thread {
+            val icon = SiteIcons.badge(this, e, download = true)
+            runOnUiThread { if (!isFinishing) setTask(e, icon) }
+        }.start()
+    }
+
+    /** Con "Tutta la memoria" scelto e "Accesso a tutti i file" concesso: cartelle scelte dentro l'app. */
+    private fun allFilesActive(): Boolean = store.folderMode() == FolderMode.ALL && FolderUpload.hasAllFiles(this)
+
+    @Composable
+    private fun FolderOverlay() {
+        if (!folderChoice) return
+        FolderUploadDialog(
+            allFiles = allFilesActive(),
+            remembered = uploadFolders,
+            onDir = { dir: File ->
+                folderChoice = false
+                uploadFolder { FolderUpload.listDir(dir) }
+            },
+            onTree = { tree ->
+                folderChoice = false
+                rememberUploadFolder(tree)
+                uploadFolder { FolderUpload.list(this@MainActivity, tree) }
+            },
+            onForget = { forgetUploadFolder(it) },
+            onAndroidPicker = {
+                folderChoice = false
+                openFolderPicker()
+            },
+            onCancel = {
+                folderChoice = false
+                cancelFiles()
+            }
+        )
     }
 
     /** Tipi di file accettati dalla pagina (es. immagini, ".pdf"); vuoto = tutti. */
@@ -271,8 +364,18 @@ class MainActivity : ComponentActivity() {
         Log.i("ISESU", "scelta file: modo $mode${if (folder) " (cartella)" else ""}, tipi ${params?.acceptTypes?.joinToString()}")
         if (folder) {
             uploadFolders = loadUploadFolders()
-            // Con "Accesso a tutti i file" o cartelle già consentite: scelta dentro l'app, senza «Consenti»
-            if (FolderUpload.hasAllFiles(this) || uploadFolders.isNotEmpty()) folderChoice = true else openFolderPicker()
+            // Con "Tutta la memoria" o cartelle già consentite: scelta dentro l'app, senza «Consenti»
+            if (allFilesActive() || uploadFolders.isNotEmpty()) folderChoice = true else openFolderPicker()
+            return
+        }
+        // File arrivati dal menu Condividi: vanno alla pagina subito, senza aprire la scelta dei file
+        val shared = sharedFiles
+        if (shared.isNotEmpty() && mode != MODE_OPEN_FOLDER && mode != WebChromeClient.FileChooserParams.MODE_SAVE) {
+            val give = if (mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) shared else shared.take(1)
+            sharedFiles = shared.drop(give.size)
+            pendingFiles = null
+            Log.i("ISESU", "file condivisi passati alla pagina: ${give.size}")
+            callback?.onReceiveValue(give.map { it.uri }.toTypedArray())
             return
         }
         val intent = when (mode) {
@@ -351,11 +454,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // Scorciatoia toccata con l'app già aperta
+    // Scorciatoia, notifica o Condividi con l'app (o la sotto-app) già aperta
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.getStringExtra(Shortcuts.EXTRA_ENTRY)?.let { openEntry = it }
+        if (subAppId() != null) {
+            val shared = SubApp.sharedFiles(this, intent)
+            if (shared.isNotEmpty()) sharedFiles = shared
+        } else {
+            intent.getStringExtra(Shortcuts.EXTRA_ENTRY)?.let { openEntry = it }
+        }
     }
 
     override fun onPause() {

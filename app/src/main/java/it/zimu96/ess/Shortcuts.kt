@@ -16,23 +16,30 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 
 /**
- * Scorciatoie degli indirizzi:
- * - sulla schermata Home del telefono (menu ⋮ → "Aggiungi alla schermata Home"): un tocco apre l'app su quell'indirizzo;
- * - tenendo premuta l'icona dell'app compaiono i primi indirizzi dell'elenco.
+ * Scorciatoie degli indirizzi (aprono la sotto-app a schermo pieno, con la sua scheda nelle app recenti):
+ * - sulla schermata Home del telefono (menu ⋮ → "Aggiungi alla schermata Home");
+ * - tenendo premuta l'icona dell'app compaiono i primi indirizzi dell'elenco;
+ * - nel menu Condividi di Android compaiono le sotto-app, per caricarci file.
  */
 object Shortcuts {
     const val EXTRA_ENTRY = "it.zimu96.ess.ENTRY"
 
+    /** Categoria delle sotto-app nel menu Condividi (vedi res/xml/shortcuts.xml). */
+    private const val SHARE_CATEGORY = "it.zimu96.ess.category.SERVIZIO"
+
     private val main = Handler(Looper.getMainLooper())
 
     private fun pinId(e: Entry) = "pin-" + e.id
-    private fun listId(e: Entry) = "list-" + e.id
+    fun listId(e: Entry) = "list-" + e.id
 
-    private fun intent(ctx: Context, e: Entry): Intent =
-        Intent(ctx, MainActivity::class.java)
-            .setAction(Intent.ACTION_VIEW)
-            .putExtra(EXTRA_ENTRY, e.id)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    /** Indirizzo di una scorciatoia (anche quelle scelte nel menu Condividi). */
+    fun entryIdOf(shortcutId: String): String? = when {
+        shortcutId.startsWith("list-") -> shortcutId.removePrefix("list-")
+        shortcutId.startsWith("pin-") -> shortcutId.removePrefix("pin-")
+        else -> null
+    }
+
+    private fun intent(ctx: Context, e: Entry): Intent = SubApp.intent(ctx, e.id)
 
     /**
      * La stessa icona che l'indirizzo ha dentro l'app (o la lettera nel cerchio, se il sito non ha icona),
@@ -56,13 +63,19 @@ object Shortcuts {
         return IconCompat.createWithAdaptiveBitmap(out)
     }
 
-    private fun info(ctx: Context, id: String, e: Entry, icon: IconCompat, rank: Int = 0): ShortcutInfoCompat =
+    private fun info(ctx: Context, id: String, e: Entry, icon: IconCompat, rank: Int = 0, share: Boolean = false): ShortcutInfoCompat =
         ShortcutInfoCompat.Builder(ctx, id)
             .setShortLabel(e.name.ifBlank { "?" })
             .setLongLabel(e.name.ifBlank { "?" })
             .setIcon(icon)
             .setIntent(intent(ctx, e))
             .setRank(rank)
+            .apply {
+                if (share) {
+                    setCategories(setOf(SHARE_CATEGORY))
+                    setLongLived(true)
+                }
+            }
             .build()
 
     /** Chiede al launcher di mettere l'indirizzo sulla schermata Home (il launcher mostra la sua conferma). */
@@ -118,16 +131,26 @@ object Shortcuts {
         }
     }
 
-    /** Indirizzi che compaiono tenendo premuta l'icona dell'app. */
+    /**
+     * Indirizzi che compaiono tenendo premuta l'icona dell'app e nel menu Condividi.
+     * Aggiorna anche le scorciatoie già sulla schermata Home (nome, icona, apertura come sotto-app).
+     */
     fun refreshList(ctx: Context, entries: List<Entry>) {
         val app = ctx.applicationContext
         Thread {
             try {
-                val max = ShortcutManagerCompat.getMaxShortcutCountPerActivity(app).coerceIn(1, 4)
-                val list = entries.take(max).mapIndexed { i, e -> info(app, listId(e), e, icon(app, e), i) }
+                val max = ShortcutManagerCompat.getMaxShortcutCountPerActivity(app).coerceIn(1, 10)
+                val list = entries.take(max).mapIndexed { i, e -> info(app, listId(e), e, icon(app, e), i, share = true) }
                 ShortcutManagerCompat.setDynamicShortcuts(app, list)
             } catch (x: Exception) {
                 Log.w("ISESU", "scorciatoie dell'icona non aggiornate: $x")
+            }
+            try {
+                val pinned = ShortcutManagerCompat.getShortcuts(app, ShortcutManagerCompat.FLAG_MATCH_PINNED).map { it.id }.toSet()
+                val update = entries.filter { pinId(it) in pinned }.map { info(app, pinId(it), it, icon(app, it)) }
+                if (update.isNotEmpty()) ShortcutManagerCompat.updateShortcuts(app, update)
+            } catch (x: Exception) {
+                Log.w("ISESU", "scorciatoie sulla Home non aggiornate: $x")
             }
         }.start()
     }

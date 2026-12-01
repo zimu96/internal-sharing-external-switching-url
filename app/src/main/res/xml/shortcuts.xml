@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Le sotto-app (scorciatoie con questa categoria) compaiono nel menu Condividi e ricevono i file -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <share-target android:targetClass="it.zimu96.ess.ShareActivity">
+        <data android:mimeType="*/*" />
+        <category android:name="it.zimu96.ess.category.SERVIZIO" />
+    </share-target>
+</shortcuts>

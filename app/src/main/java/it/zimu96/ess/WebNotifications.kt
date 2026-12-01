@@ -4,9 +4,7 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
@@ -36,25 +34,20 @@ object WebNotifications {
         return perm && ctx.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
     }
 
-    fun show(ctx: Context, site: String, title: String, body: String, tag: String) {
+    /** Notifica di un sito: con il nome e l'icona della sotto-app; toccandola si apre quella sotto-app. */
+    fun show(ctx: Context, entry: Entry, title: String, body: String, tag: String) {
         if (!allowed(ctx)) return
         ensureChannel(ctx)
-        val open = PendingIntent.getActivity(
-            ctx,
-            0,
-            Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
         val n = Notification.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(title.ifBlank { site })
+            .setContentTitle(title.ifBlank { entry.name })
             .setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body))
-            .setSubText(site)
-            .setContentIntent(open)
+            .setContentIntent(SubApp.pendingIntent(ctx, entry.id))
             .setAutoCancel(true)
+            .fromEntry(ctx, entry)
             .build()
-        val id = (site + "|" + tag.ifBlank { title + body }).hashCode()
+        val id = (entry.id + "|" + tag.ifBlank { title + body }).hashCode()
         try {
             ctx.getSystemService(NotificationManager::class.java).notify(id, n)
         } catch (e: SecurityException) {
@@ -96,7 +89,7 @@ object WebNotifications {
 /** Ponte JavaScript -> Android usato dallo script qui sopra. */
 class WebNotificationBridge(
     private val ctx: Context,
-    private val site: String,
+    private val entry: Entry,
     private val webView: WebView,
     private val onRequest: ((Boolean) -> Unit) -> Unit
 ) {
@@ -114,7 +107,7 @@ class WebNotificationBridge(
 
     @JavascriptInterface
     fun show(title: String?, body: String?, tag: String?) {
-        WebNotifications.show(ctx, site, title ?: "", body ?: "", tag ?: "")
+        WebNotifications.show(ctx, entry, title ?: "", body ?: "", tag ?: "")
     }
 
     private fun answer(granted: Boolean) {

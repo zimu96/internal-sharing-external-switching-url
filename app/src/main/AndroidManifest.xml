@@ -19,6 +19,18 @@
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
 
+    <!-- Per l'«Apri con» dei file scaricati: elenco delle app che aprono un tipo di file -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="content" android:mimeType="*/*" />
+        </intent>
+    </queries>
+
     <application
         android:label="Internal Sharing External Switching URL"
         android:icon="@mipmap/ic_launcher"
@@ -38,7 +50,51 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Le sotto-app nel menu Condividi di Android -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- Sotto-app: un indirizzo da solo, con la sua scheda nelle app recenti (una per indirizzo) -->
+        <activity
+            android:name=".SubAppActivity"
+            android:exported="true"
+            android:documentLaunchMode="intoExisting"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- «Invia a un servizio» nel menu Condividi -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:label="@string/share_label"
+            android:icon="@drawable/ic_share_target"
+            android:roundIcon="@drawable/ic_share_target"
+            android:theme="@style/Theme.App.Translucent"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:noHistory="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
+        <!-- «Apri con» dei file scaricati (dalla notifica) -->
+        <activity
+            android:name=".OpenFileActivity"
+            android:exported="false"
+            android:theme="@style/Theme.App.Translucent"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:noHistory="true" />
 
         <service
             android:name=".DownloadService"

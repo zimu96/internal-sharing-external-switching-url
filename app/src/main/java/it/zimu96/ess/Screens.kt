@@ -63,11 +63,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
@@ -79,6 +81,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -125,6 +128,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -136,11 +140,13 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.util.Locale
@@ -482,6 +488,61 @@ fun AppRoot(
     }
 }
 
+// ---------- Sotto-app: un indirizzo da solo, come un'app vera ----------
+
+/**
+ * Sotto-app aperta dalla scorciatoia sulla Home, dal menu Condividi o da una notifica:
+ * solo la pagina, senza la barra dell'app (restano orologio, batteria e rete di Android).
+ */
+@Composable
+fun SubAppRoot(
+    store: Store,
+    entryId: String,
+    sharedFiles: List<SharedFile>,
+    onClearShared: () -> Unit,
+    onPickFiles: (ValueCallback<Array<Uri>>?, FileChooserParams?) -> Unit,
+    onChooseDestination: (String, String, (Uri?) -> Unit) -> Unit,
+    onRequestNotifications: ((Boolean) -> Unit) -> Unit,
+    onClose: () -> Unit,
+    onOpenApp: () -> Unit,
+    overlay: @Composable () -> Unit = {}
+) {
+    val ctx = LocalContext.current
+    val italian = remember { Downloads.italian(ctx) }
+    val entry = remember(entryId) { store.load().firstOrNull { it.id == entryId } }
+    CompositionLocalProvider(LocalItalian provides italian) {
+        AppTheme(store.theme()) {
+            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                if (entry == null) {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(tr("Questo indirizzo non c'è più nell'app.", "This address is no longer in the app."), style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.size(16.dp))
+                        Button(onClick = onOpenApp) { Text(tr("Apri l'app", "Open the app")) }
+                    }
+                } else {
+                    ViewerScreen(
+                        entry = entry,
+                        drawerOpen = false,
+                        onPickFiles = onPickFiles,
+                        onChooseDestination = onChooseDestination,
+                        onRequestNotifications = onRequestNotifications,
+                        onMenu = {},
+                        onBack = onClose,
+                        standalone = true,
+                        sharedFiles = sharedFiles,
+                        onClearShared = onClearShared
+                    )
+                }
+            }
+            overlay()
+        }
+    }
+}
+
 // ---------- Elementi comuni degli indirizzi ----------
 
 @Composable
@@ -741,6 +802,10 @@ fun SettingsScreen(
     val locOn = remember(check) { NetworkSwitch.isLocationOn(ctx) }
     val notifOn = remember(check) { WebNotifications.allowed(ctx) }
     val allFilesOn = remember(check) { FolderUpload.hasAllFiles(ctx) }
+    val store = remember { Store(ctx) }
+    var folderMode by remember { mutableStateOf(store.folderMode()) }
+    var switchMode by remember { mutableStateOf(store.switchMode()) }
+    var openWith by remember(check) { mutableStateOf(store.openWith()) }
     // Dopo un rifiuto Android non mostra più la richiesta: allora il tasto apre le impostazioni dell'app
     var asked by remember { mutableStateOf(setOf<String>()) }
     fun ask(what: String, request: (((Boolean) -> Unit) -> Unit)) {
@@ -805,8 +870,107 @@ fun SettingsScreen(
             }
             Text(
                 tr(
-                    "Per caricare: nella pagina premi il tasto di caricamento e scegli uno o più file dal telefono, dalla scheda SD o da altre app.",
-                    "To upload: press the page's upload button and pick one or more files from the phone, the SD card or other apps."
+                    "Per caricare: nella pagina premi il tasto di caricamento e scegli uno o più file dal telefono, dalla scheda SD o da altre app. " +
+                        "Oppure da un'altra app usa Condividi e scegli il servizio.",
+                    "To upload: press the page's upload button and pick one or more files from the phone, the SD card or other apps. " +
+                        "Or use Share in another app and pick the service."
+                ),
+                style = MaterialTheme.typography.bodySmall
+            )
+
+            Spacer(Modifier.size(20.dp))
+
+            Text(tr("App per aprire i file", "Apps to open files"), style = MaterialTheme.typography.titleMedium)
+            if (openWith.isEmpty()) {
+                Text(
+                    tr(
+                        "Nessuna. Quando tocchi la notifica di un file scaricato scegli l'app: con «Sempre» quel tipo di file si aprirà sempre con lei.",
+                        "None. When you tap the notification of a downloaded file, pick the app: with «Always» that file type will always open with it."
+                    ),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            } else {
+                openWith.toSortedMap().forEach { (kind, comp) ->
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(OpenWith.kindLabel(kind), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(0.35f))
+                        Text(
+                            OpenWith.appLabel(ctx, comp) ?: tr("app non più installata", "app no longer installed"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(0.65f)
+                        )
+                        IconButton(onClick = {
+                            store.setOpenWith(kind, null)
+                            openWith = store.openWith()
+                        }) { Icon(Icons.Default.Close, contentDescription = tr("Dimentica", "Forget")) }
+                    }
+                }
+                Text(
+                    tr("Togliendo una scelta, la prossima volta l'app chiede di nuovo.", "Remove a choice and the app will ask again next time."),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                TextButton(onClick = {
+                    store.clearOpenWith()
+                    openWith = emptyMap()
+                }) { Text(tr("Dimentica tutte le scelte", "Forget all choices")) }
+            }
+
+            Spacer(Modifier.size(20.dp))
+
+            Text(tr("Caricare cartelle", "Uploading folders"), style = MaterialTheme.typography.titleMedium)
+            Text(
+                tr(
+                    "Quando una pagina chiede una cartella intera (es. «Carica cartella» di FileBrowser).",
+                    "When a page asks for a whole folder (e.g. FileBrowser's «Upload folder»)."
+                ),
+                style = MaterialTheme.typography.bodySmall
+            )
+            OptionRow(
+                folderMode == FolderMode.ALL,
+                tr("Tutta la memoria: scegli la cartella da un elenco dell'app, senza «Consenti»", "All storage: pick the folder from the app's list, without «Allow»")
+            ) {
+                folderMode = FolderMode.ALL
+                store.setFolderMode(FolderMode.ALL)
+                if (!allFilesOn) FolderUpload.openAllFilesSettings(ctx)
+            }
+            if (folderMode == FolderMode.ALL && !allFilesOn) {
+                Text(
+                    tr(
+                        "Serve «Accesso a tutti i file» (qui sotto, in Autorizzazioni). Finché manca si usa la scelta di Android.",
+                        "Needs «All files access» (below, in Permissions). Until then Android's picker is used."
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+            OptionRow(
+                folderMode == FolderMode.ALLOWED,
+                tr("Solo le cartelle che consenti tu: scelta di Android, le cartelle consentite restano in un elenco", "Only folders you allow: Android's picker, allowed folders stay in a list")
+            ) {
+                folderMode = FolderMode.ALLOWED
+                store.setFolderMode(FolderMode.ALLOWED)
+            }
+
+            Spacer(Modifier.size(20.dp))
+
+            Text(tr("Cambio di rete", "Network change"), style = MaterialTheme.typography.titleMedium)
+            Text(
+                tr("Quando esci di casa o rientri con una pagina aperta.", "When you leave or come back home with a page open."),
+                style = MaterialTheme.typography.bodySmall
+            )
+            OptionRow(switchMode == SwitchMode.AUTO, tr("Automatico: passa da solo all'altro indirizzo", "Automatic: switches to the other address by itself")) {
+                switchMode = SwitchMode.AUTO
+                store.setSwitchMode(SwitchMode.AUTO)
+            }
+            OptionRow(switchMode == SwitchMode.ASK, tr("Avvisami: compare un avviso in alto e passi tu con un tocco", "Tell me: a notice appears at the top and you switch with one tap")) {
+                switchMode = SwitchMode.ASK
+                store.setSwitchMode(SwitchMode.ASK)
+            }
+            Text(
+                tr(
+                    "Mentre la pagina carica file o l'app scarica, l'indirizzo non cambia mai da solo: compare solo l'avviso. " +
+                        "I download dell'app, se la rete cambia, riprendono dall'altro indirizzo dal punto in cui erano arrivati.",
+                    "While the page uploads files or the app downloads, the address never changes by itself: only the notice appears. " +
+                        "App downloads resume from the other address where they stopped if the network changes."
                 ),
                 style = MaterialTheme.typography.bodySmall
             )
@@ -1177,18 +1341,16 @@ private fun openOtherScheme(ctx: Context, uri: Uri) {
     }
 }
 
-/**
- * Passando da interno a esterno (o viceversa) resta sulla stessa pagina:
- * http://192.168.1.10:5678/workflow/3 -> https://n8n.dominio.it/workflow/3
- */
-private fun switchUrl(current: String?, oldBase: String?, newBase: String): String {
-    if (current == null || oldBase == null) return newBase
-    val o = oldBase.trimEnd('/')
-    if (o.isEmpty() || !current.startsWith(o)) return newBase
-    val rest = current.substring(o.length)
-    if (rest.isEmpty() || rest == "/") return newBase
-    val sep = if (rest.startsWith("/") || rest.startsWith("?") || rest.startsWith("#")) "" else "/"
-    return newBase.trimEnd('/') + sep + rest
+/** true se la pagina sta caricando file (vedi [PageWatch]). */
+private suspend fun pageUploading(w: WebView?): Boolean {
+    if (w == null) return false
+    val answer = CompletableDeferred<Boolean>()
+    try {
+        w.evaluateJavascript(PageWatch.BUSY_JS) { answer.complete(it == "true") }
+    } catch (e: Exception) {
+        return false
+    }
+    return withTimeoutOrNull(1500) { answer.await() } ?: false
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -1200,7 +1362,12 @@ fun ViewerScreen(
     onChooseDestination: (String, String, (Uri?) -> Unit) -> Unit,
     onRequestNotifications: ((Boolean) -> Unit) -> Unit,
     onMenu: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    // true = sotto-app: niente barra dell'app, indietro dalla prima pagina la chiude
+    standalone: Boolean = false,
+    // File arrivati dal menu Condividi, pronti per il tasto di caricamento della pagina
+    sharedFiles: List<SharedFile> = emptyList(),
+    onClearShared: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val hostView = LocalView.current
@@ -1234,6 +1401,12 @@ fun ViewerScreen(
     var fullView by remember { mutableStateOf<View?>(null) }
     var fullCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     val trustedHosts = remember { mutableSetOf<String>() }
+    val store = remember { Store(ctx) }
+    // Avviso del cambio di rete: l'indirizzo giusto adesso (si passa toccando) e se c'è un caricamento in corso
+    var switchOffer by remember { mutableStateOf<Resolved?>(null) }
+    var switchBusy by remember { mutableStateOf(false) }
+    // Colore del sito, per la striscia sotto l'orologio nelle sotto-app
+    var pageColor by remember { mutableStateOf<Int?>(null) }
 
     fun exitFullscreen() {
         fullCallback?.onCustomViewHidden()
@@ -1285,9 +1458,29 @@ fun ViewerScreen(
                 pending = scope.launch {
                     delay(1500)
                     Log.i(LOG_TAG, "rete cambiata: ricontrollo l'indirizzo")
-                    // Se l'indirizzo resta lo stesso ricarica solo se la pagina era in errore,
-                    // così non perdi quello che stavi facendo
-                    recheck(reload = pageError != null || failedUrl != null)
+                    val broken = pageError != null || failedUrl != null
+                    val cur = resolved
+                    if (cur == null) {
+                        recheck(reload = broken)
+                        return@launch
+                    }
+                    val next = withContext(Dispatchers.IO) { NetworkSwitch.resolve(ctx, entry, italian, null) }
+                    if (next.url == cur.url) {
+                        // Stesso indirizzo: ricarica solo se la pagina era in errore, così non perdi quello che stavi facendo
+                        switchOffer = null
+                        if (broken) recheck(reload = true)
+                        return@launch
+                    }
+                    // Mai cambiare indirizzo da soli mentre la pagina carica file (o l'app scarica): solo l'avviso
+                    val busy = Downloads.busy() || pageUploading(web)
+                    if (store.switchMode() == SwitchMode.AUTO && !busy) {
+                        switchOffer = null
+                        recheck(reload = broken)
+                    } else {
+                        Log.i(LOG_TAG, "rete cambiata: propongo ${next.url} (caricamento in corso: $busy)")
+                        switchBusy = busy
+                        switchOffer = next
+                    }
                 }
             }
         }
@@ -1303,6 +1496,11 @@ fun ViewerScreen(
                 // già tolto
             }
         }
+    }
+
+    LaunchedEffect(resolved) {
+        val now = resolved
+        if (now != null && switchOffer?.url == now.url) switchOffer = null
     }
 
     // Le barre di Android (orologio, batteria, rete) restano sempre visibili: scorrendo si nasconde
@@ -1327,6 +1525,15 @@ fun ViewerScreen(
         }
     }
 
+    // Sotto-app: la striscia sotto l'orologio prende il colore del sito, con orologio e icone leggibili
+    val statusColor = pageColor?.let { Color(it) } ?: MaterialTheme.colorScheme.background
+    val lightStatus = statusColor.luminance() > 0.5f
+    LaunchedEffect(lightStatus, standalone, videoFull) {
+        if (!standalone || videoFull) return@LaunchedEffect
+        val window = activity?.window ?: return@LaunchedEffect
+        WindowCompat.getInsetsController(window, hostView).isAppearanceLightStatusBars = lightStatus
+    }
+
     BackHandler(enabled = fullView != null) { exitFullscreen() }
     BackHandler(enabled = !drawerOpen && fullView == null) {
         val w = web
@@ -1336,8 +1543,11 @@ fun ViewerScreen(
     val r = resolved
 
     Scaffold(
+        containerColor = if (standalone) statusColor else MaterialTheme.colorScheme.background,
         topBar = {
-            Column {
+            if (standalone) {
+                Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(statusColor))
+            } else Column {
                 // La barra si nasconde scorrendo la pagina verso il basso e torna scorrendo verso l'alto
                 AnimatedVisibility(visible = barVisible, enter = expandVertically(), exit = shrinkVertically()) {
                     TopAppBar(
@@ -1457,13 +1667,13 @@ fun ViewerScreen(
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
                             // File: i download creati dalla pagina (blob) passano da qui
-                            val files = FilesBridge(c.applicationContext)
+                            val files = FilesBridge(c.applicationContext, entry)
                             addJavascriptInterface(files, "IsesuFiles")
 
                             // Notifiche dei siti -> notifiche di Android; nomi dei file scaricati
                             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                                 addJavascriptInterface(
-                                    WebNotificationBridge(c.applicationContext, entry.name, this) { cb -> requestNotifications(cb) },
+                                    WebNotificationBridge(c.applicationContext, entry, this) { cb -> requestNotifications(cb) },
                                     "IsesuBridge"
                                 )
                                 WebViewCompat.addDocumentStartJavaScript(this, WebNotifications.SCRIPT, setOf("*"))
@@ -1471,6 +1681,8 @@ fun ViewerScreen(
                                 // Caricamento di cartelle intere con le sottocartelle
                                 addJavascriptInterface(FolderBridge(), "IsesuFolders")
                                 WebViewCompat.addDocumentStartJavaScript(this, FolderUpload.SCRIPT, setOf("*"))
+                                // Caricamenti in corso (per non cambiare indirizzo nel mezzo)
+                                WebViewCompat.addDocumentStartJavaScript(this, PageWatch.SCRIPT, setOf("*"))
                             }
 
                             // true se l'ultima apertura della pagina principale è fallita
@@ -1491,6 +1703,9 @@ fun ViewerScreen(
 
                                 override fun onPageFinished(view: WebView, url: String?) {
                                     CookieManager.getInstance().flush()
+                                    if (standalone) {
+                                        view.evaluateJavascript(PageWatch.COLOR_JS) { res -> pageColor = PageWatch.parseColor(jsString(res)) }
+                                    }
                                     // Pagina aperta davvero: al prossimo errore si potrà riprovare di nuovo da soli
                                     if (!loadFailed) autoRetried = false
                                 }
@@ -1602,7 +1817,7 @@ fun ViewerScreen(
                                             } catch (e: Exception) {
                                                 null
                                             }
-                                            Downloads.start(c, view, files, url, dest, name, mime, userAgent, referer, insecure, cookie)
+                                            Downloads.start(c, view, files, url, dest, name, mime, userAgent, referer, insecure, cookie, entry)
                                             val note = if (WebNotifications.allowed(c)) "" else t(
                                                 " (attiva le notifiche nelle Impostazioni per vedere l'avanzamento)",
                                                 " (turn on notifications in Settings to see progress)"
@@ -1660,7 +1875,7 @@ fun ViewerScreen(
                             v.tag = r.url
                             pageError = null
                             failedUrl = null
-                            val target = switchUrl(v.url, oldBase, r.url)
+                            val target = NetworkSwitch.switchUrl(v.url, oldBase, r.url)
                             Log.i(LOG_TAG, "apro $target")
                             v.loadUrl(target)
                         }
@@ -1722,7 +1937,88 @@ fun ViewerScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(t("Apri nel browser", "Open in browser")) }
                     OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
-                        Text(t("Torna all'elenco", "Back to the list"))
+                        Text(if (standalone) t("Chiudi", "Close") else t("Torna all'elenco", "Back to the list"))
+                    }
+                }
+            }
+
+            // Cambio di rete: avviso semplice in alto, si passa all'altro indirizzo con un tocco
+            switchOffer?.let { offer ->
+                Surface(
+                    modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(10.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shadowElevation = 6.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 14.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(if (offer.internal) "🏠" else "📶", style = MaterialTheme.typography.titleLarge)
+                        Spacer(Modifier.size(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                if (offer.internal) t("Sei a casa", "You are at home") else t("Sei fuori casa", "You are away from home"),
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                when {
+                                    switchBusy -> t("Caricamento in corso: passa quando ha finito", "Upload in progress: switch when it is done")
+                                    offer.internal -> t("Con l'indirizzo interno va più veloce", "The internal address is faster")
+                                    else -> t("L'indirizzo interno non risponde più", "The internal address no longer answers")
+                                },
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                switchOffer = null
+                                recheck(reload = false)
+                            },
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimary)
+                        ) { Text(if (offer.internal) t("Passa all'interno", "Use internal") else t("Passa all'esterno", "Use external")) }
+                        IconButton(onClick = { switchOffer = null }) {
+                            Icon(Icons.Default.Close, contentDescription = t("Chiudi", "Close"))
+                        }
+                    }
+                }
+            }
+
+            // File arrivati dal menu Condividi: si caricano con il tasto di caricamento della pagina
+            if (sharedFiles.isNotEmpty()) {
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(10.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shadowElevation = 6.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                if (sharedFiles.size == 1) t("1 file pronto da caricare", "1 file ready to upload")
+                                else t("${sharedFiles.size} file pronti da caricare", "${sharedFiles.size} files ready to upload"),
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                sharedFiles.joinToString(", ") { it.name },
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                t("Vai nella cartella che vuoi e premi il tasto Carica della pagina", "Go to the folder you want and press the page's Upload button"),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        TextButton(
+                            onClick = onClearShared,
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimary)
+                        ) { Text(t("Annulla", "Cancel")) }
                     }
                 }
             }

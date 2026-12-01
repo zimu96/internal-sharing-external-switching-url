@@ -35,6 +35,20 @@ object NetworkSwitch {
         return (if (internal) "http://" else "https://") + s
     }
 
+    /**
+     * Passando da interno a esterno (o viceversa) resta sulla stessa pagina:
+     * http://192.168.1.10:5678/workflow/3 -> https://n8n.dominio.it/workflow/3
+     */
+    fun switchUrl(current: String?, oldBase: String?, newBase: String): String {
+        if (current == null || oldBase == null) return newBase
+        val o = oldBase.trimEnd('/')
+        if (o.isEmpty() || !current.startsWith(o)) return newBase
+        val rest = current.substring(o.length)
+        if (rest.isEmpty() || rest == "/") return newBase
+        val sep = if (rest.startsWith("/") || rest.startsWith("?") || rest.startsWith("#")) "" else "/"
+        return newBase.trimEnd('/') + sep + rest
+    }
+
     /** true per gli indirizzi di casa: IP privati, Tailscale, nomi .local/.lan, nomi senza dominio. */
     fun isPrivateHost(rawHost: String): Boolean {
         val h = rawHost.lowercase().trim().removePrefix("[").removeSuffix("]")

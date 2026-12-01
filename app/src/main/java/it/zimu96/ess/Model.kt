@@ -25,6 +25,12 @@ enum class LangMode { SYSTEM, IT, EN }
 /** Dove salvare i file scaricati: chiedi ogni volta, sempre in Download, sempre in una cartella scelta. */
 enum class DownloadMode { ASK, DOWNLOADS, FOLDER }
 
+/** Caricare cartelle: da tutta la memoria (serve "Accesso a tutti i file") o solo da quelle consentite. */
+enum class FolderMode { ALL, ALLOWED }
+
+/** Cambio di rete: l'app passa da sola all'altro indirizzo, oppure mostra un avviso e passa quando tocchi. */
+enum class SwitchMode { AUTO, ASK }
+
 class Store(context: Context) {
     private val prefs = context.getSharedPreferences("ess", Context.MODE_PRIVATE)
 
@@ -127,5 +133,53 @@ class Store(context: Context) {
 
     fun setUploadFolders(list: List<Uri>) {
         prefs.edit().putString("upload_folders", JSONArray(list.map { it.toString() }).toString()).apply()
+    }
+
+    fun folderMode(): FolderMode =
+        try {
+            FolderMode.valueOf(prefs.getString("folder_mode", FolderMode.ALL.name) ?: FolderMode.ALL.name)
+        } catch (e: IllegalArgumentException) {
+            FolderMode.ALL
+        }
+
+    fun setFolderMode(mode: FolderMode) {
+        prefs.edit().putString("folder_mode", mode.name).apply()
+    }
+
+    fun switchMode(): SwitchMode =
+        try {
+            SwitchMode.valueOf(prefs.getString("switch_mode", SwitchMode.AUTO.name) ?: SwitchMode.AUTO.name)
+        } catch (e: IllegalArgumentException) {
+            SwitchMode.AUTO
+        }
+
+    fun setSwitchMode(mode: SwitchMode) {
+        prefs.edit().putString("switch_mode", mode.name).apply()
+    }
+
+    /** App scelte con «Sempre» per aprire i file scaricati: tipo di file (es. "zip") -> app (pacchetto/attività). */
+    fun openWith(): Map<String, String> {
+        val o = JSONObject(prefs.getString("open_with", "{}") ?: "{}")
+        return o.keys().asSequence().associateWith { o.getString(it) }
+    }
+
+    fun setOpenWith(kind: String, component: String?) {
+        val o = JSONObject(prefs.getString("open_with", "{}") ?: "{}")
+        if (component == null) o.remove(kind) else o.put(kind, component)
+        prefs.edit().putString("open_with", o.toString()).apply()
+    }
+
+    fun clearOpenWith() {
+        prefs.edit().remove("open_with").apply()
+    }
+
+    /** File salvati con «Salva come» di cui l'app tiene il permesso (per aprirli dalla notifica), il più recente per primo. */
+    fun savedFiles(): List<Uri> {
+        val arr = JSONArray(prefs.getString("saved_files", "[]") ?: "[]")
+        return (0 until arr.length()).map { Uri.parse(arr.getString(it)) }
+    }
+
+    fun setSavedFiles(list: List<Uri>) {
+        prefs.edit().putString("saved_files", JSONArray(list.map { it.toString() }).toString()).apply()
     }
 }

@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -45,6 +47,36 @@ object SiteIcons {
         }
         memory[k] = bmp
         return bmp
+    }
+
+    /** Solo l'icona già salvata, senza scaricarla: per le notifiche, che non devono aspettare la rete. */
+    fun cached(ctx: Context, e: Entry): Bitmap? {
+        val k = key(e)
+        memory[k]?.let { return it }
+        val file = File(dir(ctx), "$k.png")
+        if (!file.exists()) return null
+        return BitmapFactory.decodeFile(file.path)?.also { memory[k] = it }
+    }
+
+    /**
+     * L'icona dell'indirizzo su un quadrato bianco con gli angoli arrotondati (o la lettera nel cerchio):
+     * per le notifiche e per la scheda nelle app recenti.
+     */
+    fun badge(ctx: Context, e: Entry, size: Int = 192, download: Boolean = false): Bitmap {
+        val site = try {
+            if (download) get(ctx, e) else cached(ctx, e)
+        } catch (x: Exception) {
+            null
+        }
+        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        val radius = size * 0.22f
+        c.drawRoundRect(RectF(0f, 0f, size.toFloat(), size.toFloat()), radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+        val inner = (size * 0.68f).toInt()
+        val start = (size - inner) / 2
+        val src = site ?: letter(e, inner)
+        c.drawBitmap(src, null, Rect(start, start, start + inner, start + inner), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        return out
     }
 
     /** Indirizzo eliminato: via anche la sua icona. */
