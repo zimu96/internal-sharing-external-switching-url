@@ -1,0 +1,88 @@
+package it.zimu96.ess
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+/**
+ * Una condivisione da aprire.
+ * homeNetwork: "wifi:<nome rete>" oppure "eth" (cavo/USB Ethernet) oppure "" (nessuna rete di casa).
+ */
+data class Entry(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val internalUrl: String,
+    val externalUrl: String,
+    val homeNetwork: String
+)
+
+enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
+enum class LangMode { SYSTEM, IT, EN }
+
+class Store(context: Context) {
+    private val prefs = context.getSharedPreferences("ess", Context.MODE_PRIVATE)
+
+    fun load(): List<Entry> {
+        val raw = prefs.getString("entries", "[]") ?: "[]"
+        val arr = JSONArray(raw)
+        return (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            Entry(
+                id = o.getString("id"),
+                name = o.getString("name"),
+                internalUrl = o.optString("internal"),
+                externalUrl = o.optString("external"),
+                homeNetwork = o.optString("home")
+            )
+        }
+    }
+
+    fun save(entries: List<Entry>) {
+        val arr = JSONArray()
+        entries.forEach { e ->
+            arr.put(
+                JSONObject()
+                    .put("id", e.id)
+                    .put("name", e.name)
+                    .put("internal", e.internalUrl)
+                    .put("external", e.externalUrl)
+                    .put("home", e.homeNetwork)
+            )
+        }
+        prefs.edit().putString("entries", arr.toString()).apply()
+    }
+
+    fun theme(): ThemeMode =
+        try {
+            ThemeMode.valueOf(prefs.getString("theme", ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name)
+        } catch (e: IllegalArgumentException) {
+            ThemeMode.SYSTEM
+        }
+
+    fun setTheme(mode: ThemeMode) {
+        prefs.edit().putString("theme", mode.name).apply()
+    }
+
+    fun lang(): LangMode =
+        try {
+            LangMode.valueOf(prefs.getString("lang", LangMode.SYSTEM.name) ?: LangMode.SYSTEM.name)
+        } catch (e: IllegalArgumentException) {
+            LangMode.SYSTEM
+        }
+
+    fun setLang(mode: LangMode) {
+        prefs.edit().putString("lang", mode.name).apply()
+    }
+
+    fun knownNetworks(): List<String> =
+        (prefs.getStringSet("networks", emptySet()) ?: emptySet()).sorted()
+
+    fun rememberNetwork(ssid: String) {
+        val set = (prefs.getStringSet("networks", emptySet()) ?: emptySet()).toMutableSet()
+        if (set.add(ssid)) {
+            prefs.edit().putStringSet("networks", set).apply()
+        }
+    }
+}
