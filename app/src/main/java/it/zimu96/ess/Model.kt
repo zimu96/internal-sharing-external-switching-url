@@ -1,6 +1,7 @@
 package it.zimu96.ess
 
 import android.content.Context
+import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -20,6 +21,9 @@ data class Entry(
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
 enum class LangMode { SYSTEM, IT, EN }
+
+/** Dove salvare i file scaricati: chiedi ogni volta, sempre in Download, sempre in una cartella scelta. */
+enum class DownloadMode { ASK, DOWNLOADS, FOLDER }
 
 class Store(context: Context) {
     private val prefs = context.getSharedPreferences("ess", Context.MODE_PRIVATE)
@@ -92,6 +96,26 @@ class Store(context: Context) {
     fun setDefaultId(id: String?) {
         val edit = prefs.edit()
         if (id == null) edit.remove("default") else edit.putString("default", id)
+        edit.apply()
+    }
+
+    fun downloadMode(): DownloadMode =
+        try {
+            DownloadMode.valueOf(prefs.getString("download_mode", DownloadMode.ASK.name) ?: DownloadMode.ASK.name)
+        } catch (e: IllegalArgumentException) {
+            DownloadMode.ASK
+        }
+
+    fun setDownloadMode(mode: DownloadMode) {
+        prefs.edit().putString("download_mode", mode.name).apply()
+    }
+
+    /** Cartella scelta per i download (permesso Android salvato). */
+    fun downloadFolder(): Uri? = prefs.getString("download_folder", null)?.let { Uri.parse(it) }
+
+    fun setDownloadFolder(uri: Uri?) {
+        val edit = prefs.edit()
+        if (uri == null) edit.remove("download_folder") else edit.putString("download_folder", uri.toString())
         edit.apply()
     }
 }

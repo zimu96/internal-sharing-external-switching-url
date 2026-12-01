@@ -23,7 +23,9 @@ App Android che apre un servizio self-hosted (FileBrowser,ecc.) con l'indirizzo 
 - Tasto indietro di Android: pagina precedente; dalla prima pagina torna all'elenco.
 - Se una pagina non si apre compare il motivo con i pulsanti Riprova, usa l'altro indirizzo, apri nel browser (mai pagina bianca).
 - Server di casa con certificato HTTPS fatto in proprio: l'app chiede se fidarsi. Pagine con utente e password del browser: l'app li chiede.
-- Download, caricamento file, video a schermo intero, link a mail/telefono/app.
+- **Caricare file**: il tasto di caricamento della pagina apre la scelta file di Android (telefono, scheda SD, Drive, altre app), anche più file insieme. Se la pagina chiede una cartella intera, si sceglie la cartella.
+- **Scaricare file**: come le app Android, scegli dove salvare (Impostazioni → File scaricati): chiedi ogni volta ("Salva come"), sempre in Download, oppure sempre in una cartella scelta da te. Il download continua in sottofondo anche con l'app chiusa, con notifica di avanzamento e tasto Annulla; toccando la notifica finale si apre il file. Funziona con l'indirizzo interno ed esterno (usa il login della pagina) e anche con i file creati dalla pagina (blob).
+- Video a schermo intero, link a mail/telefono/app.
 
 ## Aggiungere un indirizzo
 1. Nome del servizio.
@@ -35,6 +37,7 @@ Ogni indirizzo ha la sua rete di casa.
 
 ## Impostazioni
 - All'avvio apri: l'elenco oppure un indirizzo.
+- File scaricati: dove salvare i download (chiedi ogni volta / cartella Download / cartella scelta).
 - Autorizzazioni: posizione precisa (solo per leggere il nome della Wi-Fi), Posizione del telefono accesa, notifiche. Ognuna mostra se è concessa e ha il tasto per chiederla (compare la richiesta di Android). Se l'hai già rifiutata, il tasto apre le impostazioni di Android dell'app.
 - Lingua: come il sistema (predefinito), italiano o inglese.
 - Tema: come il sistema (predefinito), bianco (chiaro) o nero (scuro).

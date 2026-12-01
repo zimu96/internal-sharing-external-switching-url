@@ -1,7 +1,6 @@
 package it.zimu96.ess
 
 import android.app.Activity
-import android.app.DownloadManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -10,7 +9,6 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
 import android.net.http.SslError
-import android.os.Environment
 import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -21,7 +19,6 @@ import android.webkit.CookieManager
 import android.webkit.HttpAuthHandler
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
-import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebChromeClient.FileChooserParams
@@ -142,6 +139,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import org.json.JSONTokener
 import java.util.Locale
 import java.util.UUID
 
@@ -223,7 +222,9 @@ sealed class Screen {
 @Composable
 fun AppRoot(
     store: Store,
-    onPickFiles: (ValueCallback<Array<Uri>>?) -> Unit,
+    onPickFiles: (ValueCallback<Array<Uri>>?, FileChooserParams?) -> Unit,
+    onChooseDestination: (String, String, (Uri?) -> Unit) -> Unit,
+    onPickFolder: ((Uri?) -> Unit) -> Unit,
     onRequestLocation: ((Boolean) -> Unit) -> Unit,
     onRequestNotifications: ((Boolean) -> Unit) -> Unit
 ) {
@@ -231,6 +232,24 @@ fun AppRoot(
     var langMode by remember { mutableStateOf(store.lang()) }
     var entries by remember { mutableStateOf(store.load()) }
     var defaultId by remember { mutableStateOf(store.defaultId()) }
+    var downloadMode by remember { mutableStateOf(store.downloadMode()) }
+    var downloadFolder by remember { mutableStateOf(store.downloadFolder()) }
+
+    fun setDownloadMode(mode: DownloadMode) {
+        downloadMode = mode
+        store.setDownloadMode(mode)
+    }
+
+    // Sceglie la cartella fissa per i download e la imposta
+    fun pickDownloadFolder() {
+        onPickFolder { uri ->
+            if (uri != null) {
+                downloadFolder = uri
+                store.setDownloadFolder(uri)
+                setDownloadMode(DownloadMode.FOLDER)
+            }
+        }
+    }
     // All'avvio si apre l'indirizzo predefinito, se c'è; altrimenti l'elenco
     var screen by remember {
         mutableStateOf<Screen>(entries.firstOrNull { it.id == defaultId }?.let { Screen.Viewer(it) } ?: Screen.Home)
@@ -371,6 +390,12 @@ fun AppRoot(
                                 store.setLang(it)
                             },
                             onDefault = { setDefault(it) },
+                            downloadMode = downloadMode,
+                            downloadFolder = downloadFolder,
+                            onDownloadMode = { m ->
+                                if (m == DownloadMode.FOLDER && downloadFolder == null) pickDownloadFolder() else setDownloadMode(m)
+                            },
+                            onPickFolder = { pickDownloadFolder() },
                             onRequestLocation = onRequestLocation,
                             onRequestNotifications = onRequestNotifications,
                             onCredits = { screen = Screen.Credits }
@@ -403,6 +428,7 @@ fun AppRoot(
                                 entry = s.entry,
                                 drawerOpen = drawerOpen,
                                 onPickFiles = onPickFiles,
+                                onChooseDestination = onChooseDestination,
                                 onRequestNotifications = onRequestNotifications,
                                 onMenu = openMenu,
                                 onBack = { screen = Screen.Home }
@@ -660,6 +686,10 @@ fun SettingsScreen(
     onTheme: (ThemeMode) -> Unit,
     onLang: (LangMode) -> Unit,
     onDefault: (String?) -> Unit,
+    downloadMode: DownloadMode,
+    downloadFolder: Uri?,
+    onDownloadMode: (DownloadMode) -> Unit,
+    onPickFolder: () -> Unit,
     onRequestLocation: ((Boolean) -> Unit) -> Unit,
     onRequestNotifications: ((Boolean) -> Unit) -> Unit,
     onCredits: () -> Unit
@@ -711,6 +741,38 @@ fun SettingsScreen(
 
             Spacer(Modifier.size(20.dp))
 
+            Text(tr("File scaricati", "Downloaded files"), style = MaterialTheme.typography.titleMedium)
+            Text(
+                tr(
+                    "Dove salvare i file scaricati dalle pagine (es. FileBrowser). Il download continua anche se chiudi l'app.",
+                    "Where to save files downloaded from pages (e.g. FileBrowser). Downloads continue even if you close the app."
+                ),
+                style = MaterialTheme.typography.bodySmall
+            )
+            OptionRow(downloadMode == DownloadMode.ASK, tr("Chiedi ogni volta dove salvare", "Ask where to save every time")) {
+                onDownloadMode(DownloadMode.ASK)
+            }
+            OptionRow(downloadMode == DownloadMode.DOWNLOADS, tr("Sempre nella cartella Download", "Always in the Download folder")) {
+                onDownloadMode(DownloadMode.DOWNLOADS)
+            }
+            OptionRow(
+                downloadMode == DownloadMode.FOLDER,
+                tr("Sempre in una cartella scelta da te", "Always in a folder you choose") +
+                    (downloadFolder?.let { "\n" + Downloads.folderLabel(ctx, it) } ?: "")
+            ) { onDownloadMode(DownloadMode.FOLDER) }
+            OutlinedButton(onClick = onPickFolder, modifier = Modifier.fillMaxWidth()) {
+                Text(if (downloadFolder == null) tr("Scegli la cartella", "Choose folder") else tr("Cambia cartella", "Change folder"))
+            }
+            Text(
+                tr(
+                    "Per caricare: nella pagina premi il tasto di caricamento e scegli uno o più file dal telefono, dalla scheda SD o da altre app.",
+                    "To upload: press the page's upload button and pick one or more files from the phone, the SD card or other apps."
+                ),
+                style = MaterialTheme.typography.bodySmall
+            )
+
+            Spacer(Modifier.size(20.dp))
+
             Text(tr("Autorizzazioni", "Permissions"), style = MaterialTheme.typography.titleMedium)
             PermissionRow(
                 icon = Icons.Default.LocationOn,
@@ -740,8 +802,8 @@ fun SettingsScreen(
                 icon = Icons.Default.Notifications,
                 title = tr("Notifiche", "Notifications"),
                 why = tr(
-                    "Le notifiche delle pagine aperte nell'app arrivano come notifiche di Android (con l'app aperta o in sottofondo).",
-                    "Notifications from pages open in the app arrive as Android notifications (while the app is open or in the background)."
+                    "Le notifiche delle pagine aperte nell'app arrivano come notifiche di Android (con l'app aperta o in sottofondo). Servono anche per vedere l'avanzamento dei download.",
+                    "Notifications from pages open in the app arrive as Android notifications (while the app is open or in the background). Also used to show download progress."
                 ),
                 ok = notifOn,
                 status = if (notifOn) granted else notGranted,
@@ -1022,6 +1084,13 @@ private class SslAsk(val host: String) {
     val handlers = mutableListOf<SslErrorHandler>()
 }
 
+/** Risultato di evaluateJavascript (testo JSON) come stringa normale. */
+private fun jsString(res: String?): String = try {
+    if (res == null || res == "null") "" else (JSONTokener(res).nextValue() as? String) ?: ""
+} catch (e: Exception) {
+    ""
+}
+
 /** Promemoria semplice (non osservato da Compose): "alla prossima apertura ricarica la pagina". */
 private class Flag(var on: Boolean = false)
 
@@ -1075,7 +1144,8 @@ private fun switchUrl(current: String?, oldBase: String?, newBase: String): Stri
 fun ViewerScreen(
     entry: Entry,
     drawerOpen: Boolean,
-    onPickFiles: (ValueCallback<Array<Uri>>?) -> Unit,
+    onPickFiles: (ValueCallback<Array<Uri>>?, FileChooserParams?) -> Unit,
+    onChooseDestination: (String, String, (Uri?) -> Unit) -> Unit,
     onRequestNotifications: ((Boolean) -> Unit) -> Unit,
     onMenu: () -> Unit,
     onBack: () -> Unit
@@ -1085,6 +1155,7 @@ fun ViewerScreen(
     val italian = LocalItalian.current
     fun t(ita: String, eng: String) = if (italian) ita else eng
     val pickFiles by rememberUpdatedState(onPickFiles)
+    val chooseDestination by rememberUpdatedState(onChooseDestination)
     val requestNotifications by rememberUpdatedState(onRequestNotifications)
     val scope = rememberCoroutineScope()
 
@@ -1331,13 +1402,18 @@ fun ViewerScreen(
                             CookieManager.getInstance().setAcceptCookie(true)
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
-                            // Notifiche dei siti -> notifiche di Android
+                            // File: i download creati dalla pagina (blob) passano da qui
+                            val files = FilesBridge(c.applicationContext)
+                            addJavascriptInterface(files, "IsesuFiles")
+
+                            // Notifiche dei siti -> notifiche di Android; nomi dei file scaricati
                             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                                 addJavascriptInterface(
                                     WebNotificationBridge(c.applicationContext, entry.name, this) { cb -> requestNotifications(cb) },
                                     "IsesuBridge"
                                 )
                                 WebViewCompat.addDocumentStartJavaScript(this, WebNotifications.SCRIPT, setOf("*"))
+                                WebViewCompat.addDocumentStartJavaScript(this, Downloads.SCRIPT, setOf("*"))
                             }
 
                             // true se l'ultima apertura della pagina principale è fallita
@@ -1432,7 +1508,7 @@ fun ViewerScreen(
                                     callback: ValueCallback<Array<Uri>>?,
                                     params: FileChooserParams?
                                 ): Boolean {
-                                    pickFiles(callback)
+                                    pickFiles(callback, params)
                                     return true
                                 }
 
@@ -1451,26 +1527,32 @@ fun ViewerScreen(
                                 }
                             }
 
+                            // Download: nome giusto del file, poi "dove salvare" (secondo le Impostazioni),
+                            // poi scaricamento in sottofondo con i cookie del login (interno o esterno)
                             setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-                                try {
-                                    val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
-                                    val request = DownloadManager.Request(Uri.parse(url))
-                                        .setMimeType(mimeType)
-                                        .setTitle(fileName)
-                                        .addRequestHeader("User-Agent", userAgent)
-                                        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                                        .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-                                    CookieManager.getInstance().getCookie(url)?.let {
-                                        request.addRequestHeader("cookie", it)
+                                val view = this
+                                val referer = view.url
+                                Log.i(LOG_TAG, "download richiesto: $url ($mimeType)")
+                                view.evaluateJavascript("window.__isesuName ? window.__isesuName(${JSONObject.quote(url)}) : ''") { res ->
+                                    val name = Downloads.clean(jsString(res).ifBlank { Downloads.fileName(url, contentDisposition, mimeType) })
+                                    val mime = Downloads.mimeFor(name, mimeType)
+                                    chooseDestination(name, mime) { dest ->
+                                        if (dest != null) {
+                                            val host = Uri.parse(url).host
+                                            val insecure = if (host != null && host in trustedHosts) host else null
+                                            val cookie = try {
+                                                CookieManager.getInstance().getCookie(url)
+                                            } catch (e: Exception) {
+                                                null
+                                            }
+                                            Downloads.start(c, view, files, url, dest, name, mime, userAgent, referer, insecure, cookie)
+                                            val note = if (WebNotifications.allowed(c)) "" else t(
+                                                " (attiva le notifiche nelle Impostazioni per vedere l'avanzamento)",
+                                                " (turn on notifications in Settings to see progress)"
+                                            )
+                                            Toast.makeText(c, t("Download avviato: ", "Download started: ") + name + note, Toast.LENGTH_LONG).show()
+                                        }
                                     }
-                                    c.getSystemService(DownloadManager::class.java).enqueue(request)
-                                    Toast.makeText(c, t("Download avviato: ", "Download started: ") + fileName, Toast.LENGTH_SHORT).show()
-                                } catch (e: Exception) {
-                                    Toast.makeText(
-                                        c,
-                                        t("Questo file non si può scaricare da qui: prova «Apri nel browser».", "This file cannot be downloaded here: try \"Open in browser\"."),
-                                        Toast.LENGTH_LONG
-                                    ).show()
                                 }
                             }
 
@@ -1651,6 +1733,7 @@ fun ViewerScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
+                    AuthCache.put(a.host, user, pass)
                     a.handler.proceed(user, pass)
                     authAsk = null
                 }) { Text(t("Accedi", "Sign in")) }
