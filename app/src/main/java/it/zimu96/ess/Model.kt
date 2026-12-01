@@ -85,4 +85,13 @@ class Store(context: Context) {
             prefs.edit().putStringSet("networks", set).apply()
         }
     }
+
+    /** Indirizzo da aprire subito all'avvio dell'app (null = elenco). */
+    fun defaultId(): String? = prefs.getString("default", null)
+
+    fun setDefaultId(id: String?) {
+        val edit = prefs.edit()
+        if (id == null) edit.remove("default") else edit.putString("default", id)
+        edit.apply()
+    }
 }

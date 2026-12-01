@@ -8,14 +8,18 @@ App Android che apre un servizio self-hosted (FileBrowser,ecc.) con l'indirizzo 
 **L'app non crea condivisioni verso l'esterno.** Serve solo a scegliere l'indirizzo giusto per un servizio che è già raggiungibile con altri metodi, come Cloudflare Tunnel o Tailscale.
 
 ## Navigazione
-- In alto a sinistra: **menu laterale** con l'elenco degli indirizzi (per passare da uno all'altro), il pulsante **Aggiungi indirizzo** e in fondo **Impostazioni** (icona ingranaggio). Con il menu aperto, il tasto indietro di Android chiude il menu.
+- In alto a sinistra: **menu laterale** con **Elenco indirizzi** (torna all'elenco), gli indirizzi (per passare da uno all'altro), il pulsante **Aggiungi indirizzo** e in fondo **Impostazioni** (icona ingranaggio). Con il menu aperto, il tasto indietro di Android chiude il menu.
+- Ogni indirizzo (nel menu laterale e nell'elenco) ha il suo menu ⋮: **Modifica**, **Apri all'avvio dell'app**, **Elimina** (chiede conferma).
+- **Indirizzo predefinito**: quello con la stellina si apre subito quando avvii l'app. Si sceglie dal menu ⋮, dalle Impostazioni o con la casella nella schermata di modifica.
 - In alto a destra: pulsante **+** per aggiungere un indirizzo.
 - Ogni indirizzo mostra l'icona del sito (il file `/favicon.ico`). Se il sito non la fornisce, compare la prima lettera del nome.
 - Toccando un indirizzo si apre il browser integrato (Chromium tramite Android System WebView) con l'URL scelto automaticamente.
 
 ## Browser integrato
-- La barra in alto si nasconde scorrendo la pagina verso il basso e torna scorrendo verso l'alto.
-- Pulsante **Ricarica**; nel menu ⋮: **Avanti**, **Ricontrolla la rete**, **Usa l'indirizzo interno/esterno**, **Apri nel browser**.
+- Scorrendo la pagina verso il basso si nascondono la barra in alto e le barre di Android (schermo intero); scorrendo verso l'alto tornano.
+- Pulsante **Ricarica**; nel menu ⋮: **Torna all'elenco**, **Avanti**, **Ricontrolla la rete**, **Usa l'indirizzo interno/esterno**, **Apri nel browser**.
+- **Cambio di rete automatico**: se esci di casa (o rientri) con la pagina aperta, l'app passa da sola all'altro indirizzo restando sulla stessa pagina, senza riavviare l'app. Se una pagina non si apre, prima di mostrare l'errore ricontrolla la rete e riprova una volta da sola.
+- **Notifiche**: se un sito aperto nell'app manda una notifica, arriva come notifica di Android (con l'app aperta o in sottofondo).
 - Tasto indietro di Android: pagina precedente; dalla prima pagina torna all'elenco.
 - Se una pagina non si apre compare il motivo con i pulsanti Riprova, usa l'altro indirizzo, apri nel browser (mai pagina bianca).
 - Server di casa con certificato HTTPS fatto in proprio: l'app chiede se fidarsi. Pagine con utente e password del browser: l'app li chiede.
@@ -30,6 +34,8 @@ App Android che apre un servizio self-hosted (FileBrowser,ecc.) con l'indirizzo 
 Ogni indirizzo ha la sua rete di casa.
 
 ## Impostazioni
+- All'avvio apri: l'elenco oppure un indirizzo.
+- Autorizzazioni: posizione precisa (solo per leggere il nome della Wi-Fi), Posizione del telefono accesa, notifiche. Ognuna mostra se è concessa e ha il tasto per chiederla (compare la richiesta di Android). Se l'hai già rifiutata, il tasto apre le impostazioni di Android dell'app.
 - Lingua: come il sistema (predefinito), italiano o inglese.
 - Tema: come il sistema (predefinito), bianco (chiaro) o nero (scuro).
 - Crediti: versione e librerie usate.

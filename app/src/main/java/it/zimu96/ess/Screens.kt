@@ -1,16 +1,21 @@
 package it.zimu96.ess
 
+import android.app.Activity
 import android.app.DownloadManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Environment
+import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.util.Log
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.HttpAuthHandler
@@ -42,9 +47,17 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -57,20 +70,25 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -91,6 +109,8 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -107,11 +127,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -134,6 +162,15 @@ val LocalItalian = compositionLocalOf { true }
 /** Sceglie il testo in italiano o in inglese in base alla lingua scelta. */
 @Composable
 fun tr(ita: String, eng: String): String = if (LocalItalian.current) ita else eng
+
+private fun Context.findActivity(): Activity? {
+    var c: Context? = this
+    while (c is ContextWrapper) {
+        if (c is Activity) return c
+        c = c.baseContext
+    }
+    return null
+}
 
 // ---------- Tema: bianco, nero o come il sistema ----------
 
@@ -187,12 +224,18 @@ sealed class Screen {
 fun AppRoot(
     store: Store,
     onPickFiles: (ValueCallback<Array<Uri>>?) -> Unit,
-    onRequestLocation: ((Boolean) -> Unit) -> Unit
+    onRequestLocation: ((Boolean) -> Unit) -> Unit,
+    onRequestNotifications: ((Boolean) -> Unit) -> Unit
 ) {
     var themeMode by remember { mutableStateOf(store.theme()) }
     var langMode by remember { mutableStateOf(store.lang()) }
     var entries by remember { mutableStateOf(store.load()) }
-    var screen by remember { mutableStateOf<Screen>(Screen.Home) }
+    var defaultId by remember { mutableStateOf(store.defaultId()) }
+    // All'avvio si apre l'indirizzo predefinito, se c'è; altrimenti l'elenco
+    var screen by remember {
+        mutableStateOf<Screen>(entries.firstOrNull { it.id == defaultId }?.let { Screen.Viewer(it) } ?: Screen.Home)
+    }
+    var toDelete by remember { mutableStateOf<Entry?>(null) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val drawerOpen = drawerState.isOpen
@@ -202,6 +245,19 @@ fun AppRoot(
         scope.launch { drawerState.close() }
     }
     val openMenu: () -> Unit = { scope.launch { drawerState.open() } }
+
+    fun setDefault(id: String?) {
+        defaultId = id
+        store.setDefaultId(id)
+    }
+
+    fun deleteEntry(e: Entry) {
+        entries = entries.filterNot { it.id == e.id }
+        store.save(entries)
+        if (defaultId == e.id) setDefault(null)
+        val s = screen
+        if ((s is Screen.Viewer && s.entry.id == e.id) || (s is Screen.Edit && s.entry?.id == e.id)) screen = Screen.Home
+    }
 
     val italian = when (langMode) {
         LangMode.IT -> true
@@ -225,12 +281,25 @@ fun AppRoot(
                 gesturesEnabled = drawerOpen || screen !is Screen.Viewer,
                 drawerContent = {
                     ModalDrawerSheet {
-                        Column(modifier = Modifier.fillMaxHeight().padding(vertical = 12.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .verticalScroll(rememberScrollState())
+                                .padding(vertical = 12.dp)
+                        ) {
                             Text(
                                 tr("Indirizzi", "Addresses"),
                                 style = MaterialTheme.typography.titleLarge,
                                 modifier = Modifier.padding(horizontal = 28.dp, vertical = 12.dp)
                             )
+                            NavigationDrawerItem(
+                                label = { Text(tr("Elenco indirizzi", "Address list")) },
+                                icon = { Icon(Icons.Default.Home, contentDescription = null) },
+                                selected = screen is Screen.Home,
+                                onClick = { go(Screen.Home) },
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp))
                             if (entries.isEmpty()) {
                                 Text(
                                     tr("Ancora nessun indirizzo.", "No addresses yet."),
@@ -240,8 +309,16 @@ fun AppRoot(
                             }
                             entries.forEach { e ->
                                 NavigationDrawerItem(
-                                    label = { Text(e.name) },
+                                    label = { EntryLabel(e, e.id == defaultId) },
                                     icon = { EntryIcon(e, 24) },
+                                    badge = {
+                                        EntryMenu(
+                                            isDefault = e.id == defaultId,
+                                            onEdit = { go(Screen.Edit(e)) },
+                                            onToggleDefault = { setDefault(if (defaultId == e.id) null else e.id) },
+                                            onDelete = { toDelete = e }
+                                        )
+                                    },
                                     selected = (screen as? Screen.Viewer)?.entry?.id == e.id,
                                     onClick = { go(Screen.Viewer(e)) },
                                     modifier = Modifier.padding(horizontal = 12.dp)
@@ -254,7 +331,7 @@ fun AppRoot(
                                 onClick = { go(Screen.Edit(null)) },
                                 modifier = Modifier.padding(horizontal = 12.dp)
                             )
-                            Spacer(Modifier.weight(1f))
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp))
                             NavigationDrawerItem(
                                 label = { Text(tr("Impostazioni", "Settings")) },
                                 icon = { Icon(Icons.Default.Settings, contentDescription = null) },
@@ -270,15 +347,20 @@ fun AppRoot(
                     when (val s = screen) {
                         Screen.Home -> HomeScreen(
                             entries = entries,
+                            defaultId = defaultId,
                             onMenu = openMenu,
                             onAdd = { screen = Screen.Edit(null) },
                             onOpen = { screen = Screen.Viewer(it) },
-                            onEdit = { screen = Screen.Edit(it) }
+                            onEdit = { screen = Screen.Edit(it) },
+                            onToggleDefault = { e -> setDefault(if (defaultId == e.id) null else e.id) },
+                            onDelete = { toDelete = it }
                         )
 
                         Screen.Settings -> SettingsScreen(
                             current = themeMode,
                             currentLang = langMode,
+                            entries = entries,
+                            defaultId = defaultId,
                             onMenu = openMenu,
                             onTheme = {
                                 themeMode = it
@@ -288,6 +370,9 @@ fun AppRoot(
                                 langMode = it
                                 store.setLang(it)
                             },
+                            onDefault = { setDefault(it) },
+                            onRequestLocation = onRequestLocation,
+                            onRequestNotifications = onRequestNotifications,
                             onCredits = { screen = Screen.Credits }
                         )
 
@@ -296,21 +381,19 @@ fun AppRoot(
                         is Screen.Edit -> EditScreen(
                             store = store,
                             original = s.entry,
+                            isDefault = s.entry != null && s.entry.id == defaultId,
                             onRequestLocation = onRequestLocation,
-                            onSave = { e ->
+                            onSave = { e, startHere ->
                                 entries = if (entries.any { it.id == e.id }) {
                                     entries.map { if (it.id == e.id) e else it }
                                 } else {
                                     entries + e
                                 }
                                 store.save(entries)
+                                if (startHere) setDefault(e.id) else if (defaultId == e.id) setDefault(null)
                                 screen = Screen.Home
                             },
-                            onDelete = { id ->
-                                entries = entries.filterNot { it.id == id }
-                                store.save(entries)
-                                screen = Screen.Home
-                            },
+                            onDelete = { toDelete = it },
                             onBack = { screen = Screen.Home }
                         )
 
@@ -320,6 +403,7 @@ fun AppRoot(
                                 entry = s.entry,
                                 drawerOpen = drawerOpen,
                                 onPickFiles = onPickFiles,
+                                onRequestNotifications = onRequestNotifications,
                                 onMenu = openMenu,
                                 onBack = { screen = Screen.Home }
                             )
@@ -327,11 +411,26 @@ fun AppRoot(
                     }
                 }
             }
+
+            toDelete?.let { e ->
+                AlertDialog(
+                    onDismissRequest = { toDelete = null },
+                    title = { Text(tr("Eliminare \"${e.name}\"?", "Delete \"${e.name}\"?")) },
+                    text = { Text(tr("L'indirizzo viene tolto dall'app. Il servizio non viene toccato.", "The address is removed from the app. The service itself is not touched.")) },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            deleteEntry(e)
+                            toDelete = null
+                        }) { Text(tr("Elimina", "Delete")) }
+                    },
+                    dismissButton = { TextButton(onClick = { toDelete = null }) { Text(tr("Annulla", "Cancel")) } }
+                )
+            }
         }
     }
 }
 
-// ---------- Icona del sito ----------
+// ---------- Elementi comuni degli indirizzi ----------
 
 @Composable
 fun EntryIcon(entry: Entry, sizeDp: Int) {
@@ -358,16 +457,78 @@ fun EntryIcon(entry: Entry, sizeDp: Int) {
     }
 }
 
+/** Nome dell'indirizzo, con la stellina se si apre all'avvio. */
+@Composable
+private fun EntryLabel(entry: Entry, isDefault: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (isDefault) {
+            Spacer(Modifier.size(6.dp))
+            Icon(Icons.Default.Star, contentDescription = tr("Si apre all'avvio", "Opens at start"), modifier = Modifier.size(16.dp))
+        }
+    }
+}
+
+/** Menu ⋮ di un indirizzo: modifica, apri all'avvio, elimina. */
+@Composable
+private fun EntryMenu(
+    isDefault: Boolean,
+    onEdit: () -> Unit,
+    onToggleDefault: () -> Unit,
+    onDelete: () -> Unit
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) {
+            Icon(Icons.Default.MoreVert, contentDescription = tr("Opzioni", "Options"))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text(tr("Modifica", "Edit")) },
+                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                onClick = {
+                    open = false
+                    onEdit()
+                }
+            )
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        if (isDefault) tr("Non aprire più all'avvio", "Do not open at start")
+                        else tr("Apri all'avvio dell'app", "Open when the app starts")
+                    )
+                },
+                leadingIcon = { Icon(Icons.Default.Star, contentDescription = null) },
+                onClick = {
+                    open = false
+                    onToggleDefault()
+                }
+            )
+            DropdownMenuItem(
+                text = { Text(tr("Elimina", "Delete")) },
+                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null) },
+                onClick = {
+                    open = false
+                    onDelete()
+                }
+            )
+        }
+    }
+}
+
 // ---------- Home: elenco indirizzi ----------
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     entries: List<Entry>,
+    defaultId: String?,
     onMenu: () -> Unit,
     onAdd: () -> Unit,
     onOpen: (Entry) -> Unit,
-    onEdit: (Entry) -> Unit
+    onEdit: (Entry) -> Unit,
+    onToggleDefault: (Entry) -> Unit,
+    onDelete: (Entry) -> Unit
 ) {
     val note = tr(NOTE_IT, NOTE_EN)
     Scaffold(
@@ -405,12 +566,13 @@ fun HomeScreen(
             ) {
                 item { Text(note, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(4.dp)) }
                 items(entries, key = { it.id }) { e ->
+                    val isDefault = e.id == defaultId
                     Card(modifier = Modifier.fillMaxWidth().clickable { onOpen(e) }) {
-                        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             EntryIcon(e, 40)
                             Spacer(Modifier.size(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(e.name, style = MaterialTheme.typography.titleMedium)
+                                EntryLabel(e, isDefault)
                                 Text(
                                     tr("Interno: ", "Internal: ") + e.internalUrl.ifBlank { "-" },
                                     style = MaterialTheme.typography.bodySmall
@@ -419,8 +581,16 @@ fun HomeScreen(
                                     tr("Esterno: ", "External: ") + e.externalUrl,
                                     style = MaterialTheme.typography.bodySmall
                                 )
-                                TextButton(onClick = { onEdit(e) }) { Text(tr("Modifica", "Edit")) }
+                                if (isDefault) {
+                                    Text(tr("Si apre all'avvio dell'app", "Opens when the app starts"), style = MaterialTheme.typography.labelSmall)
+                                }
                             }
+                            EntryMenu(
+                                isDefault = isDefault,
+                                onEdit = { onEdit(e) },
+                                onToggleDefault = { onToggleDefault(e) },
+                                onDelete = { onDelete(e) }
+                            )
                         }
                     }
                 }
@@ -442,16 +612,79 @@ private fun OptionRow(selected: Boolean, label: String, onClick: () -> Unit) {
     }
 }
 
+/** Apre una pagina delle impostazioni di Android (forApp = quella di questa app). */
+private fun openAndroidSettings(ctx: Context, action: String, forApp: Boolean) {
+    try {
+        val i = Intent(action)
+        if (forApp) i.data = Uri.fromParts("package", ctx.packageName, null)
+        ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (e: Exception) {
+        // pagina non disponibile su questo telefono
+    }
+}
+
+/** Una riga della sezione Autorizzazioni: a cosa serve, stato e tasto per concederla. */
+@Composable
+private fun PermissionRow(
+    icon: ImageVector,
+    title: String,
+    why: String,
+    ok: Boolean,
+    status: String,
+    button: String,
+    onClick: () -> Unit
+) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, contentDescription = null)
+        Spacer(Modifier.size(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(why, style = MaterialTheme.typography.bodySmall)
+            Text(status, style = MaterialTheme.typography.labelMedium)
+        }
+        if (!ok) {
+            Spacer(Modifier.size(8.dp))
+            OutlinedButton(onClick = onClick) { Text(button) }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     current: ThemeMode,
     currentLang: LangMode,
+    entries: List<Entry>,
+    defaultId: String?,
     onMenu: () -> Unit,
     onTheme: (ThemeMode) -> Unit,
     onLang: (LangMode) -> Unit,
+    onDefault: (String?) -> Unit,
+    onRequestLocation: ((Boolean) -> Unit) -> Unit,
+    onRequestNotifications: ((Boolean) -> Unit) -> Unit,
     onCredits: () -> Unit
 ) {
+    val ctx = LocalContext.current
+    // Stato delle autorizzazioni, aggiornato anche quando torni dalle impostazioni di Android
+    var check by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { check++ }
+    val locPerm = remember(check) { NetworkSwitch.hasLocationPermission(ctx) }
+    val locOn = remember(check) { NetworkSwitch.isLocationOn(ctx) }
+    val notifOn = remember(check) { WebNotifications.allowed(ctx) }
+    // Dopo un rifiuto Android non mostra più la richiesta: allora il tasto apre le impostazioni dell'app
+    var asked by remember { mutableStateOf(setOf<String>()) }
+    fun ask(what: String, request: (((Boolean) -> Unit) -> Unit)) {
+        if (what in asked) {
+            openAndroidSettings(ctx, android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true)
+        } else {
+            request {
+                asked = asked + what
+                check++
+            }
+        }
+    }
+    val granted = tr("Concessa", "Granted")
+    val notGranted = tr("Non concessa", "Not granted")
     Scaffold(
         topBar = {
             TopAppBar(
@@ -470,6 +703,57 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
+            Text(tr("All'avvio apri", "At start open"), style = MaterialTheme.typography.titleMedium)
+            OptionRow(defaultId == null, tr("L'elenco degli indirizzi", "The address list")) { onDefault(null) }
+            entries.forEach { e ->
+                OptionRow(defaultId == e.id, e.name) { onDefault(e.id) }
+            }
+
+            Spacer(Modifier.size(20.dp))
+
+            Text(tr("Autorizzazioni", "Permissions"), style = MaterialTheme.typography.titleMedium)
+            PermissionRow(
+                icon = Icons.Default.LocationOn,
+                title = tr("Posizione precisa", "Precise location"),
+                why = tr(
+                    "Serve solo a leggere il nome della Wi-Fi per capire se sei a casa. La posizione non viene salvata né inviata.",
+                    "Only used to read the Wi-Fi name to know if you are at home. Your location is never saved or sent."
+                ),
+                ok = locPerm,
+                status = if (locPerm) granted else notGranted,
+                button = tr("Concedi", "Allow"),
+                onClick = { ask("loc", onRequestLocation) }
+            )
+            PermissionRow(
+                icon = Icons.Default.LocationOn,
+                title = tr("Posizione del telefono", "Phone location"),
+                why = tr(
+                    "Android dice il nome della Wi-Fi solo con la Posizione accesa.",
+                    "Android tells the Wi-Fi name only with Location turned on."
+                ),
+                ok = locOn,
+                status = if (locOn) tr("Accesa", "On") else tr("Spenta", "Off"),
+                button = tr("Accendi", "Turn on"),
+                onClick = { openAndroidSettings(ctx, android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS, false) }
+            )
+            PermissionRow(
+                icon = Icons.Default.Notifications,
+                title = tr("Notifiche", "Notifications"),
+                why = tr(
+                    "Le notifiche delle pagine aperte nell'app arrivano come notifiche di Android (con l'app aperta o in sottofondo).",
+                    "Notifications from pages open in the app arrive as Android notifications (while the app is open or in the background)."
+                ),
+                ok = notifOn,
+                status = if (notifOn) granted else notGranted,
+                button = tr("Concedi", "Allow"),
+                onClick = { ask("notif", onRequestNotifications) }
+            )
+            TextButton(onClick = {
+                openAndroidSettings(ctx, android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true)
+            }) { Text(tr("Apri le impostazioni di Android per questa app", "Open Android settings for this app")) }
+
+            Spacer(Modifier.size(20.dp))
+
             Text(tr("Lingua", "Language"), style = MaterialTheme.typography.titleMedium)
             OptionRow(currentLang == LangMode.SYSTEM, tr("Come il sistema (predefinito)", "System default")) { onLang(LangMode.SYSTEM) }
             OptionRow(currentLang == LangMode.IT, "Italiano") { onLang(LangMode.IT) }
@@ -521,6 +805,7 @@ fun CreditsScreen(onMenu: () -> Unit) {
             Spacer(Modifier.size(8.dp))
             Text(tr("Librerie e componenti usati:", "Libraries and components used:"), style = MaterialTheme.typography.titleSmall)
             Text("Jetpack Compose e Material 3 (Apache 2.0)")
+            Text("AndroidX WebKit (Apache 2.0)")
             Text("Material Icons (Apache 2.0)")
             Text("Android System WebView (Chromium)")
         }
@@ -529,14 +814,15 @@ fun CreditsScreen(onMenu: () -> Unit) {
 
 // ---------- Aggiungi / modifica indirizzo ----------
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun EditScreen(
     store: Store,
     original: Entry?,
+    isDefault: Boolean,
     onRequestLocation: ((Boolean) -> Unit) -> Unit,
-    onSave: (Entry) -> Unit,
-    onDelete: (String) -> Unit,
+    onSave: (Entry, Boolean) -> Unit,
+    onDelete: (Entry) -> Unit,
     onBack: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -548,6 +834,7 @@ fun EditScreen(
     var internal by remember { mutableStateOf(original?.internalUrl ?: "") }
     var external by remember { mutableStateOf(original?.externalUrl ?: "") }
     var home by remember { mutableStateOf(original?.homeNetwork ?: "") }
+    var startHere by remember { mutableStateOf(isDefault) }
     var networks by remember { mutableStateOf(store.knownNetworks()) }
     var newSsid by remember { mutableStateOf("") }
     var netCheck by remember { mutableIntStateOf(0) }
@@ -611,6 +898,8 @@ fun EditScreen(
         Column(
             modifier = Modifier
                 .padding(padding)
+                .consumeWindowInsets(padding)
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -638,6 +927,14 @@ fun EditScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
+
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { startHere = !startHere },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(checked = startHere, onCheckedChange = { startHere = it })
+                Text(t("Apri questo indirizzo all'avvio dell'app", "Open this address when the app starts"))
+            }
 
             Text(t("Rete di casa", "Home network"), style = MaterialTheme.typography.titleMedium)
             Text(
@@ -700,7 +997,8 @@ fun EditScreen(
                             internalUrl = internal.trim(),
                             externalUrl = external.trim(),
                             homeNetwork = home
-                        )
+                        ),
+                        startHere
                     )
                 },
                 enabled = name.isNotBlank() && external.isNotBlank(),
@@ -709,7 +1007,7 @@ fun EditScreen(
 
             if (original != null) {
                 OutlinedButton(
-                    onClick = { onDelete(original.id) },
+                    onClick = { onDelete(original) },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text(t("Elimina", "Delete")) }
             }
@@ -723,6 +1021,9 @@ fun EditScreen(
 private class SslAsk(val host: String) {
     val handlers = mutableListOf<SslErrorHandler>()
 }
+
+/** Promemoria semplice (non osservato da Compose): "alla prossima apertura ricarica la pagina". */
+private class Flag(var on: Boolean = false)
 
 /** Pagina che chiede utente e password del browser (autenticazione HTTP). */
 private class AuthAsk(val handler: HttpAuthHandler, val host: String, val realm: String?)
@@ -755,19 +1056,37 @@ private fun openOtherScheme(ctx: Context, uri: Uri) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Passando da interno a esterno (o viceversa) resta sulla stessa pagina:
+ * http://192.168.1.10:5678/workflow/3 -> https://n8n.dominio.it/workflow/3
+ */
+private fun switchUrl(current: String?, oldBase: String?, newBase: String): String {
+    if (current == null || oldBase == null) return newBase
+    val o = oldBase.trimEnd('/')
+    if (o.isEmpty() || !current.startsWith(o)) return newBase
+    val rest = current.substring(o.length)
+    if (rest.isEmpty() || rest == "/") return newBase
+    val sep = if (rest.startsWith("/") || rest.startsWith("?") || rest.startsWith("#")) "" else "/"
+    return newBase.trimEnd('/') + sep + rest
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ViewerScreen(
     entry: Entry,
     drawerOpen: Boolean,
     onPickFiles: (ValueCallback<Array<Uri>>?) -> Unit,
+    onRequestNotifications: ((Boolean) -> Unit) -> Unit,
     onMenu: () -> Unit,
     onBack: () -> Unit
 ) {
     val ctx = LocalContext.current
+    val hostView = LocalView.current
     val italian = LocalItalian.current
     fun t(ita: String, eng: String) = if (italian) ita else eng
     val pickFiles by rememberUpdatedState(onPickFiles)
+    val requestNotifications by rememberUpdatedState(onRequestNotifications)
+    val scope = rememberCoroutineScope()
 
     var attempt by remember { mutableIntStateOf(0) }
     // null = scelta automatica, true = forza interno, false = forza esterno
@@ -783,6 +1102,8 @@ fun ViewerScreen(
     var progress by remember { mutableIntStateOf(0) }
     var pageError by remember { mutableStateOf<String?>(null) }
     var failedUrl by remember { mutableStateOf<String?>(null) }
+    var autoRetried by remember { mutableStateOf(false) }
+    val reloadNext = remember { Flag() }
     var menuOpen by remember { mutableStateOf(false) }
     var canForward by remember { mutableStateOf(false) }
     var sslAsk by remember { mutableStateOf<SslAsk?>(null) }
@@ -807,6 +1128,77 @@ fun ViewerScreen(
             w == null -> webKey++
             f != null -> w.loadUrl(f)
             else -> w.reload()
+        }
+    }
+
+    // Ricontrolla la rete e apre la pagina sull'indirizzo giusto (stessa pagina, altro indirizzo).
+    // reload = ricarica anche se l'indirizzo resta lo stesso.
+    fun recheck(reload: Boolean = true) {
+        force = null
+        reloadNext.on = reload
+        attempt++
+    }
+
+    // Cambio di rete (es. esci di casa: Wi-Fi -> dati): passa da solo all'altro indirizzo, senza errori
+    DisposableEffect(Unit) {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java)
+        var currentNet: Network? = cm.activeNetwork
+        var pending: Job? = null
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (network == currentNet) return
+                currentNet = network
+                changed()
+            }
+
+            override fun onLost(network: Network) {
+                if (network != currentNet) return
+                currentNet = null
+                changed()
+            }
+
+            fun changed() {
+                pending?.cancel()
+                pending = scope.launch {
+                    delay(1500)
+                    Log.i(LOG_TAG, "rete cambiata: ricontrollo l'indirizzo")
+                    // Se l'indirizzo resta lo stesso ricarica solo se la pagina era in errore,
+                    // così non perdi quello che stavi facendo
+                    recheck(reload = pageError != null || failedUrl != null)
+                }
+            }
+        }
+        try {
+            cm.registerDefaultNetworkCallback(callback)
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "impossibile seguire i cambi di rete: $e")
+        }
+        onDispose {
+            try {
+                cm.unregisterNetworkCallback(callback)
+            } catch (e: Exception) {
+                // già tolto
+            }
+        }
+    }
+
+    // Schermo intero vero: scorrendo la pagina si nascondono anche le barre di Android
+    val activity = remember(ctx) { ctx.findActivity() }
+    LaunchedEffect(barVisible) {
+        val window = activity?.window ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(window, hostView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (barVisible) {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            activity?.window?.let {
+                WindowCompat.getInsetsController(it, hostView).show(WindowInsetsCompat.Type.systemBars())
+            }
         }
     }
 
@@ -857,6 +1249,14 @@ fun ViewerScreen(
                                 }
                                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                     DropdownMenuItem(
+                                        text = { Text(t("Torna all'elenco", "Back to the list")) },
+                                        leadingIcon = { Icon(Icons.Default.Home, contentDescription = null) },
+                                        onClick = {
+                                            menuOpen = false
+                                            onBack()
+                                        }
+                                    )
+                                    DropdownMenuItem(
                                         text = { Text(t("Avanti", "Forward")) },
                                         leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null) },
                                         enabled = canForward,
@@ -870,8 +1270,7 @@ fun ViewerScreen(
                                         leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
                                         onClick = {
                                             menuOpen = false
-                                            force = null
-                                            attempt++
+                                            recheck()
                                         }
                                     )
                                     if (entry.internalUrl.isNotBlank() && r != null) {
@@ -882,7 +1281,7 @@ fun ViewerScreen(
                                                     else t("Usa l'indirizzo interno", "Use internal address")
                                                 )
                                             },
-                                            leadingIcon = { Icon(Icons.Default.Home, contentDescription = null) },
+                                            leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
                                             onClick = {
                                                 menuOpen = false
                                                 force = !r.internal
@@ -906,12 +1305,15 @@ fun ViewerScreen(
             }
         }
     ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+        Box(modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
             key(webKey) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { c ->
                         WebView(c).apply {
+                            // IMPORTANTE: senza MATCH_PARENT la WebView si crede "alta quanto il contenuto"
+                            // e per le pagine 100vh vale 0: i siti come n8n restano neri.
+                            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.loadWithOverviewMode = true
@@ -929,6 +1331,18 @@ fun ViewerScreen(
                             CookieManager.getInstance().setAcceptCookie(true)
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
+                            // Notifiche dei siti -> notifiche di Android
+                            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                                addJavascriptInterface(
+                                    WebNotificationBridge(c.applicationContext, entry.name, this) { cb -> requestNotifications(cb) },
+                                    "IsesuBridge"
+                                )
+                                WebViewCompat.addDocumentStartJavaScript(this, WebNotifications.SCRIPT, setOf("*"))
+                            }
+
+                            // true se l'ultima apertura della pagina principale è fallita
+                            var loadFailed = false
+
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                     val scheme = request.url.scheme?.lowercase() ?: return false
@@ -939,10 +1353,13 @@ fun ViewerScreen(
 
                                 override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                                     pageError = null
+                                    loadFailed = false
                                 }
 
                                 override fun onPageFinished(view: WebView, url: String?) {
                                     CookieManager.getInstance().flush()
+                                    // Pagina aperta davvero: al prossimo errore si potrà riprovare di nuovo da soli
+                                    if (!loadFailed) autoRetried = false
                                 }
 
                                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -950,7 +1367,14 @@ fun ViewerScreen(
                                     if (!request.isForMainFrame) return
                                     val desc = error.description?.toString() ?: ""
                                     if (desc.contains("ERR_ABORTED")) return
+                                    loadFailed = true
                                     failedUrl = request.url.toString()
+                                    // Prima di mostrare l'errore riprova una volta da solo: forse è cambiata la rete
+                                    if (force == null && !autoRetried) {
+                                        autoRetried = true
+                                        recheck()
+                                        return
+                                    }
                                     pageError = desc.ifBlank { t("Errore", "Error") + " ${error.errorCode}" }
                                 }
 
@@ -1014,6 +1438,7 @@ fun ViewerScreen(
 
                                 // Video a schermo intero (es. Jellyfin)
                                 override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                                    view.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                                     fullView = view
                                     fullCallback = callback
                                     barVisible = false
@@ -1090,11 +1515,15 @@ fun ViewerScreen(
                         }
                     },
                     update = { v ->
-                        if (r != null && v.tag != r.url) {
+                        if (r != null && (v.tag != r.url || reloadNext.on)) {
+                            val oldBase = v.tag as? String
+                            reloadNext.on = false
                             v.tag = r.url
                             pageError = null
                             failedUrl = null
-                            v.loadUrl(r.url)
+                            val target = switchUrl(v.url, oldBase, r.url)
+                            Log.i(LOG_TAG, "apro $target")
+                            v.loadUrl(target)
                         }
                     },
                     onRelease = { v ->
@@ -1134,6 +1563,7 @@ fun ViewerScreen(
                     Text(msg, style = MaterialTheme.typography.bodyMedium)
                     Text(failedUrl ?: r?.url ?: "", style = MaterialTheme.typography.bodySmall)
                     Button(onClick = { retry() }, modifier = Modifier.fillMaxWidth()) { Text(t("Riprova", "Retry")) }
+                    Button(onClick = { recheck() }, modifier = Modifier.fillMaxWidth()) { Text(t("Ricontrolla la rete", "Recheck network")) }
                     if (entry.internalUrl.isNotBlank() && r != null) {
                         OutlinedButton(
                             onClick = {
@@ -1152,6 +1582,9 @@ fun ViewerScreen(
                         onClick = { openInBrowser(ctx, failedUrl ?: r?.url) },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(t("Apri nel browser", "Open in browser")) }
+                    OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
+                        Text(t("Torna all'elenco", "Back to the list"))
+                    }
                 }
             }
 

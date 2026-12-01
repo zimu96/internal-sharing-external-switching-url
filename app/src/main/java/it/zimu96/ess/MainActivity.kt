@@ -2,6 +2,7 @@ package it.zimu96.ess
 
 import android.Manifest
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.webkit.CookieManager
@@ -16,8 +17,9 @@ class MainActivity : ComponentActivity() {
     // Callback del selettore file della WebView, da completare quando l'utente sceglie i file
     private var pendingFiles: ValueCallback<Array<Uri>>? = null
 
-    // Cosa fare dopo la risposta alla richiesta del permesso di posizione
+    // Cosa fare dopo la risposta alle richieste di permesso
     private var pendingLocation: ((Boolean) -> Unit)? = null
+    private var pendingNotifications: ((Boolean) -> Unit)? = null
 
     private val filePicker = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         pendingFiles?.onReceiveValue(uris.toTypedArray())
@@ -31,11 +33,18 @@ class MainActivity : ComponentActivity() {
             pendingLocation = null
         }
 
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            pendingNotifications?.invoke(granted && WebNotifications.allowed(this))
+            pendingNotifications = null
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Ispezione delle pagine da PC (chrome://inspect) solo quando il telefono ha il debug USB acceso
         val adbOn = Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
         WebView.setWebContentsDebuggingEnabled(adbOn)
+        WebNotifications.ensureChannel(this)
         val store = Store(this)
         setContent {
             AppRoot(
@@ -50,6 +59,14 @@ class MainActivity : ComponentActivity() {
                     locationPermission.launch(
                         arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
                     )
+                },
+                onRequestNotifications = { onResult ->
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        pendingNotifications = onResult
+                        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        onResult(WebNotifications.allowed(this))
+                    }
                 }
             )
         }
