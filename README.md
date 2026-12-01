@@ -1,6 +1,6 @@
 # Internal Sharing External Switching URL
 
-App Android che apre un servizio self-hosted (FileBrowser, Immich, ecc.) con l'indirizzo giusto:
+App Android che apre un servizio self-hosted (FileBrowser,ecc.) con l'indirizzo giusto:
 - sulla rete di casa (Wi-Fi scelta o cavo Ethernet/USB) usa l'indirizzo **interno**;
 - altrove usa l'indirizzo **esterno**;
 - se l'indirizzo interno risponde comunque (VPN, Tailscale), usa quello interno.
