@@ -539,6 +539,8 @@ class DownloadService : Service() {
             }
             cookie?.let { conn.setRequestProperty("Cookie", it) }
             AuthCache.header(current.host)?.let { conn.setRequestProperty("Authorization", it) }
+            // Cloudflare Access: token di servizio solo verso l'indirizzo esterno di questo servizio
+            job.entry?.accessHeaders(current.toString())?.forEach { (k, v) -> conn.setRequestProperty(k, v) }
             val code = conn.responseCode
             if (code in 300..399 && hops < 8) {
                 val location = conn.getHeaderField("Location")

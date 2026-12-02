@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Aggiornare l'app da sola: installa l'APK scaricato dalle Releases (Android chiede conferma) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Download in sottofondo (continuano anche con l'app chiusa) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
@@ -94,6 +96,11 @@
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:noHistory="true" />
+
+        <!-- Esito dell'installazione dell'aggiornamento -->
+        <receiver
+            android:name=".UpdateReceiver"
+            android:exported="false" />
 
         <service
             android:name=".DownloadService"

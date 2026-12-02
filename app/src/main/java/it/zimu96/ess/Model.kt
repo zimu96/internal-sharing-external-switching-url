@@ -17,8 +17,31 @@ data class Entry(
     val externalUrl: String,
     val homeNetwork: String,
     // false = non compare nel menu Condividi di Android (es. servizi che non ricevono file, come n8n)
-    val share: Boolean = true
-)
+    val share: Boolean = true,
+    // Opzione avanzata: Cloudflare Access con token di servizio (Client ID + Client Secret).
+    // Vuoti = non usato. Il secret sul telefono è cifrato (vedi Secrets).
+    val accessId: String = "",
+    val accessSecret: String = ""
+) {
+    /** Cloudflare Access attivo per questo indirizzo (servono tutti e due i valori). */
+    val usesAccess: Boolean get() = accessId.isNotBlank() && accessSecret.isNotBlank()
+
+    /**
+     * Intestazioni di Cloudflare Access da mandare insieme alla richiesta, SOLO se [url] è sul server
+     * esterno di questo indirizzo: mai verso l'indirizzo interno né verso altri siti (a cui Cloudflare
+     * non serve e a cui non si devono dare i valori).
+     */
+    fun accessHeaders(url: String?): Map<String, String> {
+        if (!usesAccess || url.isNullOrBlank()) return emptyMap()
+        val want = try { Uri.parse(externalUrl).host } catch (e: Exception) { null }
+        val got = try { Uri.parse(url).host } catch (e: Exception) { null }
+        if (want.isNullOrBlank() || !want.equals(got, ignoreCase = true)) return emptyMap()
+        return mapOf(
+            "CF-Access-Client-Id" to accessId.trim(),
+            "CF-Access-Client-Secret" to accessSecret.trim()
+        )
+    }
+}
 
 /**
  * Ordine in cui si vedono gli indirizzi (elenco, menu laterale, menu Condividi, icona dell'app):
@@ -56,7 +79,9 @@ class Store(context: Context) {
                 internalUrl = o.optString("internal"),
                 externalUrl = o.optString("external"),
                 homeNetwork = o.optString("home"),
-                share = o.optBoolean("share", true)
+                share = o.optBoolean("share", true),
+                accessId = o.optString("accessId"),
+                accessSecret = Secrets.decrypt(o.optString("accessSecret"))
             )
         }
     }
@@ -72,6 +97,8 @@ class Store(context: Context) {
                     .put("external", e.externalUrl)
                     .put("home", e.homeNetwork)
                     .put("share", e.share)
+                    .put("accessId", e.accessId)
+                    .put("accessSecret", Secrets.encrypt(e.accessSecret))
             )
         }
         prefs.edit().putString("entries", arr.toString()).apply()

@@ -1337,6 +1337,10 @@ fun SettingsScreen(
 
             Spacer(Modifier.size(20.dp))
 
+            UpdateSection()
+
+            Spacer(Modifier.size(20.dp))
+
             OutlinedButton(onClick = onCredits, modifier = Modifier.fillMaxWidth()) {
                 Text(tr("Crediti", "Credits"))
             }
@@ -1420,6 +1424,11 @@ fun EditScreen(
     var internal by remember { mutableStateOf(original?.internalUrl ?: "") }
     var external by remember { mutableStateOf(original?.externalUrl ?: "") }
     var home by remember { mutableStateOf(original?.homeNetwork ?: "") }
+    // Opzioni avanzate: Cloudflare Access con token di servizio (menu nascosto, si apre a mano)
+    var accessOn by remember { mutableStateOf(original?.usesAccess == true) }
+    var accessId by remember { mutableStateOf(original?.accessId ?: "") }
+    var accessSecret by remember { mutableStateOf(original?.accessSecret ?: "") }
+    var advancedOpen by remember { mutableStateOf(original?.usesAccess == true) }
     var startHere by remember { mutableStateOf(isDefault) }
     var networks by remember { mutableStateOf(store.knownNetworks()) }
     var newSsid by remember { mutableStateOf("") }
@@ -1514,6 +1523,59 @@ fun EditScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            // Menu nascosto: serve solo a chi protegge il servizio con Cloudflare Access (login via email)
+            TextButton(onClick = { advancedOpen = !advancedOpen }) {
+                Text(
+                    t("Opzioni avanzate", "Advanced options") + if (advancedOpen) "  ▲" else "  ▼"
+                )
+            }
+            AnimatedVisibility(visible = advancedOpen) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { accessOn = !accessOn },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = accessOn, onCheckedChange = { accessOn = it })
+                        Text(t("Usa Cloudflare Access (token di servizio)", "Use Cloudflare Access (service token)"))
+                    }
+                    Text(
+                        t(
+                            "Per i servizi protetti da Cloudflare Access (il login con il codice via email). L'app manda questi due valori a Cloudflare, solo per l'indirizzo esterno, e Cloudflare la fa entrare senza chiedere l'email. Il browser normale continua a usare l'email. Il Client Secret resta sul telefono, cifrato.",
+                            "For services protected by Cloudflare Access (the email code login). The app sends these two values to Cloudflare, only for the external address, and Cloudflare lets it in without asking for the email. A normal browser keeps using the email. The Client Secret stays on the phone, encrypted."
+                        ),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedButton(
+                        onClick = { openInBrowser(ctx, CLOUDFLARE_ACCESS_HELP_URL) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(t("Come si crea il token (pagina di Cloudflare)", "How to create the token (Cloudflare page)")) }
+                    Text(
+                        t(
+                            "In Cloudflare Zero Trust: crea il token in Access → Service Auth, poi nell'applicazione aggiungi una regola «Service Auth» che accetta quel token. Con altri sistemi (non Cloudflare) questa opzione non serve.",
+                            "In Cloudflare Zero Trust: create the token in Access → Service Auth, then add a «Service Auth» rule to the application that accepts that token. With other systems (not Cloudflare) this option is not needed."
+                        ),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (accessOn) {
+                        OutlinedTextField(
+                            value = accessId,
+                            onValueChange = { accessId = it.trim() },
+                            label = { Text("Client ID") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = accessSecret,
+                            onValueChange = { accessSecret = it.trim() },
+                            label = { Text("Client Secret") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth().clickable { startHere = !startHere },
                 verticalAlignment = Alignment.CenterVertically
@@ -1583,12 +1645,15 @@ fun EditScreen(
                             internalUrl = internal.trim(),
                             externalUrl = external.trim(),
                             homeNetwork = home,
-                            share = original?.share ?: true
+                            share = original?.share ?: true,
+                            accessId = if (accessOn) accessId.trim() else "",
+                            accessSecret = if (accessOn) accessSecret.trim() else ""
                         ),
                         startHere
                     )
                 },
-                enabled = name.isNotBlank() && external.isNotBlank(),
+                enabled = name.isNotBlank() && external.isNotBlank() &&
+                    (!accessOn || (accessId.isNotBlank() && accessSecret.isNotBlank())),
                 modifier = Modifier.fillMaxWidth()
             ) { Text(t("Salva", "Save")) }
 
@@ -1608,6 +1673,10 @@ fun EditScreen(
 private class SslAsk(val host: String) {
     val handlers = mutableListOf<SslErrorHandler>()
 }
+
+/** Pagina di Cloudflare che spiega come creare il token di servizio per Access. */
+private const val CLOUDFLARE_ACCESS_HELP_URL =
+    "https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/"
 
 /** Risultato di evaluateJavascript (testo JSON) come stringa normale. */
 private fun jsString(res: String?): String = try {
@@ -1744,7 +1813,9 @@ fun ViewerScreen(
         failedUrl = null
         when {
             w == null -> webKey++
-            f != null -> w.loadUrl(f)
+            f != null -> w.loadUrl(f, entry.accessHeaders(f))
+            // Con Cloudflare Access: ricarica rimandando il token, così riparte anche se la sessione è scaduta
+            entry.usesAccess && !w.url.isNullOrBlank() -> w.loadUrl(w.url!!, entry.accessHeaders(w.url))
             else -> w.reload()
         }
     }
@@ -2205,7 +2276,9 @@ fun ViewerScreen(
                             restoreUrl[0] = null
                             restoreUrl[1] = null
                             Log.i(LOG_TAG, "apro $target")
-                            v.loadUrl(target)
+                            // Cloudflare Access: il token va solo all'indirizzo esterno; Cloudflare risponde con il
+                            // cookie di accesso e da lì in poi caricamenti e download passano da soli
+                            v.loadUrl(target, entry.accessHeaders(target))
                         }
                     },
                     onRelease = { v ->

@@ -48,7 +48,14 @@ Le versioni nuove si installano sopra la vecchia senza perdere indirizzi e impos
 3. URL esterno.
 4. Rete di casa: "Usa la Wi-Fi a cui sei collegato adesso" legge la rete attuale (chiede il permesso di posizione e vuole la Posizione accesa: è una regola di Android). Oppure scegli una rete già salvata, oppure scrivi il nome di una nuova Wi-Fi. Puoi anche scegliere "Ethernet / cavo USB".
 
-Ogni indirizzo ha la sua rete di casa.
+Ogni indirizzo ha la sua rete di casa. Un indirizzo già aggiunto si modifica dal suo menu ⋮ (elenco e menu laterale) → **Modifica**: è la stessa schermata, con tutte le opzioni.
+
+### Opzioni avanzate: Cloudflare Access (facoltativo)
+Nella schermata dell'indirizzo c'è il menu nascosto **Opzioni avanzate**, da aprire a mano. Serve solo se il servizio è protetto da **Cloudflare Access** (il login con il codice via email). Con altri sistemi non serve.
+- Si attiva con la casella «Usa Cloudflare Access (token di servizio)» e si inseriscono **Client ID** e **Client Secret** del token. Dentro c'è il link alla pagina di Cloudflare che spiega come crearlo.
+- In Cloudflare Zero Trust: crea il token in *Access → Service Auth*, poi nell'applicazione aggiungi una regola **Service Auth** che accetta quel token.
+- L'app manda i due valori a Cloudflare **solo all'indirizzo esterno** di quel servizio (mai all'interno né ad altri siti). Cloudflare risponde con il cookie di accesso e da lì in poi pagine, caricamenti e download passano senza chiedere l'email. Il browser normale continua a usare l'email.
+- Il Client Secret resta sul telefono **cifrato** (chiave nel Keystore di Android), non finisce mai nel codice né su GitHub.
 
 ## Impostazioni
 - All'avvio apri: l'elenco oppure un indirizzo.
@@ -56,6 +63,7 @@ Ogni indirizzo ha la sua rete di casa.
 - Autorizzazioni: posizione precisa (solo per leggere il nome della Wi-Fi), Posizione del telefono accesa, notifiche, accesso a tutti i file (facoltativo, per caricare cartelle senza «Consenti»). Ognuna mostra se è concessa e ha il tasto per chiederla (compare la richiesta di Android). Se l'hai già rifiutata, il tasto apre le impostazioni di Android dell'app.
 - Lingua: come il sistema (predefinito), italiano o inglese.
 - Tema: come il sistema (predefinito), bianco (chiaro) o nero (scuro). Lo seguono anche le finestre «Invia a…» e «Apri con» e le pagine dei siti che seguono il tema del telefono (i siti con un tema scelto nelle loro impostazioni, come FileBrowser, tengono il loro).
+- **Aggiornamento dell'app**: «Controlla se c'è una versione nuova» cerca nelle [Releases](https://github.com/zimu96/internal-sharing-external-switching-url/releases/latest) (l'indirizzo è fisso e non si cambia). Se c'è, «Scarica e installa» scarica l'APK e lo passa all'installazione di Android, che chiede conferma. La prima volta Android chiede di permettere a ISESURL di installare app («Consenti da questa fonte»). La nuova versione si installa sopra la vecchia, senza perdere indirizzi e impostazioni; l'APK è firmato con la stessa chiave, quindi un file di altri non si installa.
 - Crediti: versione, licenza, codice sorgente e librerie usate.
 
 ## Note
