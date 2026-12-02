@@ -1397,6 +1397,7 @@ fun CreditsScreen(onMenu: () -> Unit) {
             Text("Jetpack Compose e Material 3 (Apache 2.0)")
             Text("AndroidX WebKit (Apache 2.0)")
             Text("Material Icons (Apache 2.0)")
+            Text(tr("PDF.js di Mozilla (Apache 2.0): anteprima dei PDF", "Mozilla PDF.js (Apache 2.0): PDF preview"))
             Text("Android System WebView (Chromium)")
         }
     }
@@ -2076,12 +2077,18 @@ fun ViewerScreen(
                                 WebViewCompat.addDocumentStartJavaScript(this, FolderUpload.SCRIPT, setOf("*"))
                                 // Caricamenti in corso (per non cambiare indirizzo nel mezzo)
                                 WebViewCompat.addDocumentStartJavaScript(this, PageWatch.SCRIPT, setOf("*"))
+                                // PDF: il WebView non li mostra da solo, li disegna PDF.js (dentro l'app)
+                                WebViewCompat.addDocumentStartJavaScript(this, PdfView.SCRIPT, setOf("*"))
                             }
 
                             // true se l'ultima apertura della pagina principale è fallita
                             var loadFailed = false
 
                             webViewClient = object : WebViewClient() {
+                                // File di PDF.js serviti dall'app (percorso /__isesurl/pdfjs/ sullo stesso sito della pagina)
+                                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                                    PdfView.intercept(view.context, request)
+
                                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                     val scheme = request.url.scheme?.lowercase() ?: return false
                                     if (scheme in listOf("http", "https", "about", "data", "blob", "javascript")) return false
