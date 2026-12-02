@@ -65,10 +65,21 @@ object PdfView {
     return /\.pdf([?#&]|${'$'})/i.test(dec) || /[?&](path|file|name)=[^&]*\.pdf(&|${'$'})/i.test(dec);
   }
 
-  function mount(el) {
+  // PDF montati: se la pagina toglie l'elemento originale (cambio file), togliamo anche il nostro visualizzatore
+  var mounts = [];
+  function cleanup() {
+    mounts = mounts.filter(function (m) {
+      if (document.contains(m.el)) return true;
+      if (m.box.parentNode) m.box.parentNode.removeChild(m.box);
+      return false;
+    });
+  }
+
+  // forced = indirizzo del file già noto (caso «anteprima non disponibile» di FileBrowser sul telefono)
+  function mount(el, forced) {
     el.setAttribute('data-isesu-pdf', '1');
     var url;
-    try { url = new URL(srcOf(el), location.href).href; } catch (e) { return; }
+    try { url = new URL(forced || srcOf(el), location.href).href; } catch (e) { return; }
     var box = document.createElement('div');
     box.setAttribute('data-isesu-pdf', '1');
     box.style.cssText = 'position:relative;width:100%;height:' + (el.clientHeight > 200 ? el.clientHeight + 'px' : '100%') +
@@ -88,7 +99,12 @@ object PdfView {
     var pagesBox = document.createElement('div');
     pagesBox.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:8px;padding:8px 0;';
     box.appendChild(bar); box.appendChild(pagesBox);
-    if (el.parentNode) el.parentNode.replaceChild(box, el);
+    // Non si toglie l'elemento della pagina (la pagina lo gestisce lei e potrebbe andare in errore): lo si nasconde
+    // e il visualizzatore gli si mette accanto.
+    if (!el.parentNode) return;
+    el.style.display = 'none';
+    el.parentNode.insertBefore(box, el.nextSibling);
+    mounts.push({ el: el, box: box });
 
     var zoom = 1, doc = null, items = [], io = null;
 
@@ -163,7 +179,25 @@ object PdfView {
     }).catch(fail);
   }
 
+  // FileBrowser sul telefono non incorpora il PDF: mostra «il tuo browser non è in grado di visualizzare questo PDF»
+  // con un pulsante di download. Lo riconosciamo dall'icona picture_as_pdf + frase + collegamento al file.
+  function scanHint(root) {
+    var icons = (root.querySelectorAll ? root.querySelectorAll('i') : []);
+    for (var i = 0; i < icons.length; i++) {
+      var ic = icons[i];
+      if ((ic.textContent || '').trim() !== 'picture_as_pdf') continue;
+      var hint = ic.parentElement;
+      var cont = hint ? hint.parentElement : null;
+      if (!cont || cont.getAttribute('data-isesu-pdf')) continue;
+      var sentence = (hint.textContent || '').replace('picture_as_pdf', '').trim();
+      var a = cont.querySelector('a[href]');
+      if (sentence.length < 20 || !a || !a.querySelector('i')) continue;
+      mount(cont, a.href);
+    }
+  }
+
   function scan(root) {
+    scanHint(root);
     var list = (root.querySelectorAll ? root.querySelectorAll('object,embed,iframe') : []);
     for (var i = 0; i < list.length; i++) if (isPdf(list[i])) mount(list[i]);
     if (root.nodeType === 1 && /^(OBJECT|EMBED|IFRAME)${'$'}/.test(root.tagName) && isPdf(root)) mount(root);
@@ -171,7 +205,11 @@ object PdfView {
 
   function start() {
     scan(document);
+    var pend = 0;
     new MutationObserver(function (muts) {
+      cleanup();
+      // la pagina può costruire il messaggio a pezzi: ricontrollo tutto poco dopo (una volta sola)
+      if (!pend) pend = setTimeout(function () { pend = 0; scanHint(document); cleanup(); }, 250);
       muts.forEach(function (m) {
         if (m.type === 'attributes') { if (isPdf(m.target)) mount(m.target); return; }
         m.addedNodes.forEach(function (n) { if (n.nodeType === 1) scan(n); });
