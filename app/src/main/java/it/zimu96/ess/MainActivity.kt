@@ -248,6 +248,12 @@ open class MainActivity : ComponentActivity() {
                     onPickFiles = { callback, params -> pickFiles(callback, params) },
                     onChooseDestination = { name, mime, onResult -> chooseDestination(name, mime, onResult) },
                     onRequestNotifications = { onResult -> requestNotifications(onResult) },
+                    onRequestLocation = { onResult ->
+                        pendingLocation = onResult
+                        locationPermission.launch(
+                            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                        )
+                    },
                     // Indietro dalla prima pagina: come le altre app, la sotto-app va in sottofondo e resta pronta
                     onClose = { moveTaskToBack(true) },
                     onOpenApp = {
@@ -387,7 +393,9 @@ open class MainActivity : ComponentActivity() {
                     .setType(Downloads.mimeFor(hint, null))
                     .putExtra(Intent.EXTRA_TITLE, hint)
             }
-            else -> Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).apply {
+            // ACTION_OPEN_DOCUMENT apre subito il selettore file di Android; ACTION_GET_CONTENT prima fa cercare a
+            // Android tutte le app che sanno scegliere file, e questo è uno dei motivi dell'attesa di qualche secondo
+            else -> Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).apply {
                 val types = acceptMimeTypes(params)
                 if (types.size == 1) {
                     type = types[0]

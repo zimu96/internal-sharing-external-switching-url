@@ -407,6 +407,8 @@ fun AppRoot(
 
     CompositionLocalProvider(LocalItalian provides italian) {
         AppTheme(themeMode) {
+            // Se su GitHub c'è una versione più nuova: avviso con il tasto per scaricarla e installarla
+            UpdatePrompt()
             // Con il menu laterale aperto, il tasto indietro di Android chiude prima il menu
             BackHandler(enabled = drawerOpen) {
                 scope.launch { drawerState.close() }
@@ -614,6 +616,7 @@ fun SubAppRoot(
     onPickFiles: (ValueCallback<Array<Uri>>?, FileChooserParams?) -> Unit,
     onChooseDestination: (String, String, (Uri?) -> Unit) -> Unit,
     onRequestNotifications: ((Boolean) -> Unit) -> Unit,
+    onRequestLocation: ((Boolean) -> Unit) -> Unit,
     onClose: () -> Unit,
     onOpenApp: () -> Unit,
     overlay: @Composable () -> Unit = {}
@@ -621,11 +624,51 @@ fun SubAppRoot(
     val ctx = LocalContext.current
     val italian = remember { Downloads.italian(ctx) }
     val entry = remember(entryId) { store.load().firstOrNull { it.id == entryId } }
+    // Sotto-app con una Wi-Fi di casa ma senza permesso di posizione: una domanda sola, con il popup di Android
+    val permPrefs = remember { ctx.getSharedPreferences("ess_perm", Context.MODE_PRIVATE) }
+    var askLocation by remember {
+        mutableStateOf(
+            entry != null && entry.homeNetwork.startsWith("wifi:") &&
+                !NetworkSwitch.hasLocationPermission(ctx) && !permPrefs.getBoolean("locPromptDone", false)
+        )
+    }
     // Il tema si può cambiare dall'app principale mentre la sotto-app resta aperta
     var theme by remember { mutableStateOf(store.theme()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { theme = store.theme() }
     CompositionLocalProvider(LocalItalian provides italian) {
         AppTheme(theme) {
+            // Anche aprendo una sotto-app: avviso se c'è una versione nuova dell'app
+            UpdatePrompt()
+            if (askLocation) {
+                AlertDialog(
+                    onDismissRequest = {
+                        permPrefs.edit().putBoolean("locPromptDone", true).apply()
+                        askLocation = false
+                    },
+                    title = { Text(tr("Posizione precisa", "Precise location")) },
+                    text = {
+                        Text(
+                            tr(
+                                "Per capire se sei a casa l'app deve leggere il nome della Wi-Fi, e Android lo permette solo con la posizione precisa. La posizione non viene salvata né inviata. Senza, l'app usa comunque il controllo di raggiungibilità.",
+                                "To know whether you are at home the app must read the Wi-Fi name, and Android only allows it with precise location. Your location is never saved or sent. Without it, the app still uses the reachability check."
+                            )
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            permPrefs.edit().putBoolean("locPromptDone", true).apply()
+                            askLocation = false
+                            onRequestLocation { }
+                        }) { Text(tr("Consenti", "Allow")) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            permPrefs.edit().putBoolean("locPromptDone", true).apply()
+                            askLocation = false
+                        }) { Text(tr("Non ora", "Not now")) }
+                    }
+                )
+            }
             Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 if (entry == null) {
                     Column(
@@ -1077,15 +1120,15 @@ fun SettingsScreen(
         Shortcuts.refreshList(ctx, entries)
     }
     var openWith by remember(check) { mutableStateOf(store.openWith()) }
-    // Dopo un rifiuto Android non mostra più la richiesta: allora il tasto apre le impostazioni dell'app
-    var asked by remember { mutableStateOf(setOf<String>()) }
+    // Esce sempre il popup di Android. Solo se Android non lo mostra (risposta immediata e rifiuto: l'hai già
+    // rifiutata troppe volte e Android la blocca) si apre la pagina delle impostazioni dell'app.
+    @Suppress("UNUSED_PARAMETER")
     fun ask(what: String, request: (((Boolean) -> Unit) -> Unit)) {
-        if (what in asked) {
-            openAndroidSettings(ctx, android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true)
-        } else {
-            request {
-                asked = asked + what
-                check++
+        val t0 = System.currentTimeMillis()
+        request { granted ->
+            check++
+            if (!granted && System.currentTimeMillis() - t0 < 500) {
+                openAndroidSettings(ctx, android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true)
             }
         }
     }
@@ -1429,7 +1472,10 @@ fun EditScreen(
     var accessOn by remember { mutableStateOf(original?.usesAccess == true) }
     var accessId by remember { mutableStateOf(original?.accessId ?: "") }
     var accessSecret by remember { mutableStateOf(original?.accessSecret ?: "") }
-    var advancedOpen by remember { mutableStateOf(original?.usesAccess == true) }
+    // Il menu avanzato parte sempre chiuso (anche se Cloudflare Access è già attivo): si apre a mano
+    var advancedOpen by remember { mutableStateOf(false) }
+    // Compare nel menu Condividi di Android (da togliere per i servizi che non ricevono file, es. n8n)
+    var inShare by remember { mutableStateOf(original?.share ?: true) }
     var startHere by remember { mutableStateOf(isDefault) }
     var networks by remember { mutableStateOf(store.knownNetworks()) }
     var newSsid by remember { mutableStateOf("") }
@@ -1541,8 +1587,8 @@ fun EditScreen(
                     }
                     Text(
                         t(
-                            "Per i servizi protetti da Cloudflare Access (il login con il codice via email). L'app manda questi due valori a Cloudflare, solo per l'indirizzo esterno, e Cloudflare la fa entrare senza chiedere l'email. Il browser normale continua a usare l'email. Il Client Secret resta sul telefono, cifrato.",
-                            "For services protected by Cloudflare Access (the email code login). The app sends these two values to Cloudflare, only for the external address, and Cloudflare lets it in without asking for the email. A normal browser keeps using the email. The Client Secret stays on the phone, encrypted."
+                            "Funziona SOLO con Cloudflare. Serve se rendi raggiungibile il servizio da fuori casa con Cloudflare (Tunnel) e lo hai protetto con Cloudflare Access, cioè il login con il codice via email: senza questa opzione i caricamenti di file grossi possono fallire con «Network error».\n\nL'app manda questi due valori a Cloudflare, solo per l'indirizzo esterno, e Cloudflare la fa entrare senza chiedere l'email. Il browser normale continua a usare l'email. Il Client Secret resta sul telefono, cifrato.\n\nQuesta funzione è pensata per Cloudflare, perché è quello che usa chi ha fatto l'app. Con altri sistemi per l'accesso da fuori (Tailscale, VPN, altri servizi) non serve e non è detto che funzioni.",
+                            "Works ONLY with Cloudflare. Use it if you make the service reachable from outside your home with Cloudflare (Tunnel) and protect it with Cloudflare Access, i.e. the email code login: without this option uploads of large files can fail with “Network error”.\n\nThe app sends these two values to Cloudflare, only for the external address, and Cloudflare lets it in without asking for the email. A normal browser keeps using the email. The Client Secret stays on the phone, encrypted.\n\nThis feature is designed for Cloudflare, because that is what the app's author uses. With other systems for outside access (Tailscale, VPN, other services) it is not needed and may not work."
                         ),
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -1583,6 +1629,23 @@ fun EditScreen(
             ) {
                 Checkbox(checked = startHere, onCheckedChange = { startHere = it })
                 Text(t("Apri questo indirizzo all'avvio dell'app", "Open this address when the app starts"))
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { inShare = !inShare },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(checked = inShare, onCheckedChange = { inShare = it })
+                Column {
+                    Text(t("Mostra nel menu Condividi di Android", "Show in Android's Share menu"))
+                    Text(
+                        t(
+                            "Lascia la spunta se il servizio riceve file dal telefono (es. FileBrowser). Toglila per quelli che non servono per caricare (es. n8n): restano nell'app e sulla Home.",
+                            "Keep it ticked if the service receives files from the phone (e.g. FileBrowser). Untick it for those not used for uploading (e.g. n8n): they stay in the app and on the Home screen."
+                        ),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
             }
 
             Text(t("Rete di casa", "Home network"), style = MaterialTheme.typography.titleMedium)
@@ -1646,7 +1709,7 @@ fun EditScreen(
                             internalUrl = internal.trim(),
                             externalUrl = external.trim(),
                             homeNetwork = home,
-                            share = original?.share ?: true,
+                            share = inShare,
                             accessId = if (accessOn) accessId.trim() else "",
                             accessSecret = if (accessOn) accessSecret.trim() else ""
                         ),

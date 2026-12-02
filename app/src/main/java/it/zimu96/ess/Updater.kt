@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -166,6 +169,135 @@ object Updater {
                 (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
             session.commit(PendingIntent.getBroadcast(ctx, id, intent, flags).intentSender)
         }
+    }
+
+    /**
+     * Cancella l'APK scaricato per l'aggiornamento. Sta nella cache privata dell'app (non si vede in Download né
+     * nella Galleria): si cancella a ogni avvio, perché a quel punto è già installato o non serve più.
+     */
+    fun cleanup(ctx: Context) {
+        try {
+            File(ctx.cacheDir, "update").deleteRecursively()
+        } catch (e: Exception) {
+            // non importante
+        }
+    }
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("ess_update", Context.MODE_PRIVATE)
+
+    /** Ultima versione nuova trovata (ricordata per avvisare subito alle aperture successive). null = nessuna. */
+    fun savedUpdate(ctx: Context): UpdateInfo? {
+        val p = prefs(ctx)
+        val v = p.getString("version", null) ?: return null
+        val u = p.getString("url", null) ?: return null
+        return if (isNewer(v, BuildConfig.VERSION_NAME)) UpdateInfo(v, u, p.getLong("size", 0L)) else null
+    }
+
+    fun saveUpdate(ctx: Context, info: UpdateInfo?) {
+        val e = prefs(ctx).edit()
+        if (info == null) e.remove("version").remove("url").remove("size")
+        else e.putString("version", info.version).putString("url", info.apkUrl).putLong("size", info.size)
+        e.apply()
+    }
+
+    fun lastCheck(ctx: Context): Long = prefs(ctx).getLong("lastCheck", 0L)
+
+    fun setLastCheck(ctx: Context) {
+        prefs(ctx).edit().putLong("lastCheck", System.currentTimeMillis()).apply()
+    }
+}
+
+/**
+ * Avviso all'apertura dell'app principale e di ogni sotto-app: se su GitHub c'è una versione più nuova compare
+ * «Aggiornamento disponibile» con il tasto per scaricarla e installarla da lì. Il controllo in rete si fa al
+ * massimo ogni 10 minuti; nel frattempo si ricorda l'ultima versione trovata.
+ */
+@Composable
+fun UpdatePrompt() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var info by remember { mutableStateOf(Updater.savedUpdate(ctx)) }
+    var later by remember { mutableStateOf(false) }
+    var downloading by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf(-1) }
+    var status by remember { mutableStateOf<String?>(null) }
+    val sError = tr("Non riesco a scaricare l'aggiornamento. Riprova più tardi.", "Cannot download the update. Try again later.")
+    val sPerm = tr(
+        "Prima Android deve permettere a questa app di installare aggiornamenti: attiva «Consenti da questa fonte», torna indietro e riprova.",
+        "Android must first allow this app to install updates: turn on “Allow from this source”, go back and try again."
+    )
+    val sInstalling = tr(
+        "Scaricato. Conferma l'installazione nella finestra di Android.",
+        "Downloaded. Confirm the installation in the Android dialog."
+    )
+
+    LaunchedEffect(Unit) {
+        Updater.cleanup(ctx)
+        if (System.currentTimeMillis() - Updater.lastCheck(ctx) > 10 * 60 * 1000L) {
+            try {
+                val found = Updater.check()
+                Updater.saveUpdate(ctx, found)
+                Updater.setLastCheck(ctx)
+                info = found
+            } catch (e: Exception) {
+                // senza rete: resta quello ricordato
+            }
+        }
+    }
+
+    val i = info
+    if (i != null && !later) {
+        AlertDialog(
+            onDismissRequest = { if (!downloading) later = true },
+            title = { Text(tr("Aggiornamento disponibile", "Update available")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        tr(
+                            "È disponibile la versione ${i.version} di ISESURL (tu hai la ${BuildConfig.VERSION_NAME}). L'app principale e le sotto-app sono la stessa app: si aggiornano insieme, senza perdere indirizzi e impostazioni.",
+                            "Version ${i.version} of ISESURL is available (you have ${BuildConfig.VERSION_NAME}). The main app and the sub-apps are the same app: they update together, keeping addresses and settings."
+                        )
+                    )
+                    if (downloading) {
+                        if (progress in 0..100) {
+                            LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                    status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (!Updater.canInstall(ctx)) {
+                            status = sPerm
+                            Updater.openInstallPermission(ctx)
+                        } else {
+                            downloading = true
+                            progress = -1
+                            status = null
+                            scope.launch {
+                                try {
+                                    val apk = Updater.download(ctx, i) { p -> progress = p }
+                                    status = sInstalling
+                                    withContext(Dispatchers.IO) { Updater.install(ctx, apk) }
+                                } catch (e: Exception) {
+                                    status = sError
+                                } finally {
+                                    downloading = false
+                                }
+                            }
+                        }
+                    },
+                    enabled = !downloading
+                ) { Text(tr("Scarica e installa", "Download and install")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { later = true }, enabled = !downloading) { Text(tr("Più tardi", "Later")) }
+            }
+        )
     }
 }
 
