@@ -1057,7 +1057,28 @@ private fun openAndroidSettings(ctx: Context, action: String, forApp: Boolean) {
     }
 }
 
-/** Una riga della sezione Autorizzazioni: a cosa serve, stato e tasto per concederla. */
+/**
+ * Toglie delle autorizzazioni dell'app. Da Android 13 le toglie l'app stessa (Android le toglie quando l'app
+ * si chiude); prima, o se non riesce, apre la pagina delle impostazioni di Android dell'app.
+ */
+private fun revokePermissions(ctx: Context, perms: List<String>) {
+    if (android.os.Build.VERSION.SDK_INT >= 33) {
+        try {
+            ctx.revokeSelfPermissionsOnKill(perms)
+            Toast.makeText(
+                ctx,
+                if (Downloads.italian(ctx)) "Autorizzazione tolta: Android la toglie quando chiudi l'app." else "Permission removed: Android applies it when you close the app.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        } catch (e: Exception) {
+            // si passa alle impostazioni di Android
+        }
+    }
+    openAndroidSettings(ctx, android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true)
+}
+
+/** Una riga della sezione Autorizzazioni: a cosa serve, stato, tasto per concederla e (se concessa) per toglierla. */
 @Composable
 private fun PermissionRow(
     icon: ImageVector,
@@ -1066,7 +1087,8 @@ private fun PermissionRow(
     ok: Boolean,
     status: String,
     button: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onRevoke: (() -> Unit)? = null
 ) {
     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, contentDescription = null)
@@ -1079,6 +1101,9 @@ private fun PermissionRow(
         if (!ok) {
             Spacer(Modifier.size(8.dp))
             OutlinedButton(onClick = onClick) { Text(button) }
+        } else if (onRevoke != null) {
+            Spacer(Modifier.size(8.dp))
+            OutlinedButton(onClick = onRevoke) { Text(tr("Togli", "Remove")) }
         }
     }
 }
@@ -1322,7 +1347,13 @@ fun SettingsScreen(
                 ok = locPerm,
                 status = if (locPerm) granted else notGranted,
                 button = tr("Concedi", "Allow"),
-                onClick = { ask("loc", onRequestLocation) }
+                onClick = { ask("loc", onRequestLocation) },
+                onRevoke = {
+                    revokePermissions(
+                        ctx,
+                        listOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION)
+                    )
+                }
             )
             PermissionRow(
                 icon = Icons.Default.LocationOn,
@@ -1346,19 +1377,28 @@ fun SettingsScreen(
                 ok = notifOn,
                 status = if (notifOn) granted else notGranted,
                 button = tr("Concedi", "Allow"),
-                onClick = { ask("notif", onRequestNotifications) }
+                onClick = { ask("notif", onRequestNotifications) },
+                onRevoke = { revokePermissions(ctx, listOf(android.Manifest.permission.POST_NOTIFICATIONS)) }
             )
             PermissionRow(
                 icon = Icons.AutoMirrored.Filled.List,
                 title = tr("Accesso a tutti i file", "All files access"),
                 why = tr(
-                    "Facoltativa. Per caricare cartelle intere senza premere «Consenti» ogni volta: scegli la cartella da un elenco dell'app (memoria e scheda SD). Le pagine ricevono solo i file della cartella che scegli tu.",
-                    "Optional. To upload whole folders without pressing «Allow» every time: pick the folder from the app's own list (storage and SD card). Pages only receive the files of the folder you choose."
+                    "Facoltativa. Dà all'app la lettura e la scrittura di tutta la memoria. Serve per caricare cartelle intere senza premere «Consenti» ogni volta: scegli la cartella da un elenco dell'app (memoria e scheda SD). Le pagine ricevono solo i file della cartella che scegli tu. Android non la mette in «Autorizzazioni app»: si toglie dalla sua pagina speciale, che si apre con «Togli».",
+                    "Optional. Gives the app read and write access to all storage. Used to upload whole folders without pressing «Allow» every time: pick the folder from the app's own list (storage and SD card). Pages only receive the files of the folder you choose. Android does not list it under “App permissions”: it is removed from its own special page, which «Remove» opens."
                 ),
                 ok = allFilesOn,
                 status = if (allFilesOn) granted else notGranted,
                 button = tr("Concedi", "Allow"),
-                onClick = { FolderUpload.openAllFilesSettings(ctx) }
+                onClick = { FolderUpload.openAllFilesSettings(ctx) },
+                onRevoke = { FolderUpload.openAllFilesSettings(ctx) }
+            )
+            Text(
+                tr(
+                    "Wi-Fi, rete, Internet e download in sottofondo sono autorizzazioni normali di Android: si concedono all'installazione, non si possono togliere e non compaiono nell'elenco di Android. Il nome della Wi-Fi si legge solo con la Posizione precisa: se la togli, l'app non lo legge più.",
+                    "Wi-Fi, network, Internet and background downloads are normal Android permissions: they are granted at install, cannot be removed and are not listed by Android. The Wi-Fi name can only be read with Precise location: if you remove it, the app can no longer read it."
+                ),
+                style = MaterialTheme.typography.bodySmall
             )
             TextButton(onClick = {
                 openAndroidSettings(ctx, android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, true)
