@@ -59,6 +59,27 @@ object SharedCache {
 
     fun uriFor(ctx: Context, f: File): Uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.shared", f)
 
+    // File passati alla pagina per il caricamento: si cancellano appena la pagina ha finito di caricare
+    private val handed = mutableSetOf<File>()
+
+    /** Segna come «passati alla pagina» i file di questa cartella condivisa (gli altri indirizzi si ignorano). */
+    @Synchronized
+    fun markHanded(ctx: Context, uris: List<Uri>) {
+        uris.filter { it.authority == "${ctx.packageName}.shared" }.forEach { u ->
+            u.lastPathSegment?.let { handed.add(File(dir(ctx), it)) }
+        }
+    }
+
+    @Synchronized
+    fun hasHanded(): Boolean = handed.isNotEmpty()
+
+    /** Cancella dal telefono i file già caricati. */
+    @Synchronized
+    fun deleteHanded() {
+        handed.forEach { try { it.delete() } catch (e: Exception) { /* non importante */ } }
+        handed.clear()
+    }
+
     /** Testo condiviso (EXTRA_TEXT o ClipData di tipo testo), se c'è. */
     fun textOf(ctx: Context, i: Intent): String? {
         i.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }?.let { return it }

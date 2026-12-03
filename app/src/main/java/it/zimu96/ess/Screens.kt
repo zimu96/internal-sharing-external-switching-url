@@ -1903,6 +1903,23 @@ fun ViewerScreen(
     // Colore del sito, per la striscia sotto l'orologio nelle sotto-app
     var pageColor by remember { mutableStateOf<Int?>(null) }
 
+    // File scaricati dall'app per un collegamento condiviso: dopo il caricamento non servono più, si cancellano
+    LaunchedEffect(web) {
+        var seen = false
+        while (true) {
+            delay(2000)
+            if (!SharedCache.hasHanded()) {
+                seen = false
+                continue
+            }
+            if (pageUploading(web)) seen = true
+            else if (seen) {
+                SharedCache.deleteHanded()
+                seen = false
+            }
+        }
+    }
+
     fun exitFullscreen() {
         fullCallback?.onCustomViewHidden()
         fullView = null
@@ -2525,8 +2542,8 @@ fun ViewerScreen(
                             )
                             Text(
                                 t(
-                                    "Entra nella cartella che vuoi e premi il tasto Carica della pagina (di solito compare solo dentro una cartella)",
-                                    "Open the folder you want and press the page's Upload button (it usually appears only inside a folder)"
+                                    "Entra nella cartella che vuoi, tieni premuto sulla cartella (o su uno spazio vuoto dentro) e scegli Carica",
+                                    "Open the folder you want, long-press the folder (or an empty spot inside) and choose Upload"
                                 ),
                                 style = MaterialTheme.typography.bodySmall
                             )

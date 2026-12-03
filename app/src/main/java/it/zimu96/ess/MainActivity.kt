@@ -381,6 +381,8 @@ open class MainActivity : ComponentActivity() {
             sharedFiles = shared.drop(give.size)
             pendingFiles = null
             Log.i("ISESU", "file condivisi passati alla pagina: ${give.size}")
+            // Quelli scaricati dall'app (collegamenti, testo) si cancellano appena la pagina ha finito di caricare
+            SharedCache.markHanded(this, give.map { it.uri })
             callback?.onReceiveValue(give.map { it.uri }.toTypedArray())
             return
         }
