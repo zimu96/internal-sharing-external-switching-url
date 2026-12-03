@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cartella della cache dove l'app mette i file condivisi che ha scaricato (collegamenti) o creato (testo) -->
+<paths>
+    <cache-path name="shared" path="shared/" />
+</paths>

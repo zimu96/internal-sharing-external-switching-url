@@ -119,12 +119,8 @@ class ShareActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val ita = Downloads.italian(this)
+        SharedCache.cleanup(this)
         val files = SubApp.streams(this, intent)
-        if (files.isEmpty()) {
-            Toast.makeText(this, if (ita) "Qui si possono inviare solo file" else "Only files can be sent here", Toast.LENGTH_LONG).show()
-            finish()
-            return
-        }
         val store = Store(this)
         val entries = store.load().ordered(store.defaultId())
         // Nella scelta compaiono solo i servizi lasciati nel menu Condividi (tutti, se sono stati tolti tutti)
@@ -133,6 +129,43 @@ class ShareActivity : ComponentActivity() {
         val direct = intent.getStringExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID)
             ?.let { Shortcuts.entryIdOf(it) }
             ?.let { id -> entries.firstOrNull { it.id == id } }
+        if (files.isEmpty()) {
+            // Non è un file vero: un collegamento a un file su internet o del testo. Il file non è sul telefono:
+            // si scarica (o si salva il testo) e poi si passa alla sotto-app come un file normale.
+            val text = SharedCache.textOf(this, intent)
+            if (text == null || entries.isEmpty()) {
+                val what = if (text == null) SharedCache.describe(intent) else ""
+                Toast.makeText(
+                    this,
+                    if (entries.isEmpty()) {
+                        if (ita) "Nessun servizio: aggiungilo prima nell'app" else "No services: add one in the app first"
+                    } else if (ita) {
+                        "Qui si possono inviare solo file, collegamenti o testo. Ricevuto: $what"
+                    } else {
+                        "Only files, links or text can be sent here. Received: $what"
+                    },
+                    Toast.LENGTH_LONG
+                ).show()
+                finish()
+                return
+            }
+            val url = SharedCache.firstUrl(text)
+            setContent {
+                CompositionLocalProvider(LocalItalian provides ita) {
+                    AppTheme(store.theme()) {
+                        LinkShareDialog(
+                            targets = targets,
+                            fixed = direct,
+                            url = url,
+                            text = text,
+                            onDone = { e, uri -> send(e, listOf(uri)) },
+                            onCancel = { finish() }
+                        )
+                    }
+                }
+            }
+            return
+        }
         when {
             direct != null -> send(direct, files)
             entries.isEmpty() -> {
@@ -163,7 +196,7 @@ class ShareActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ShareDialog(entries: List<Entry>, count: Int, onPick: (Entry) -> Unit, onCancel: () -> Unit) {
+internal fun ShareDialog(entries: List<Entry>, count: Int, onPick: (Entry) -> Unit, onCancel: () -> Unit) {
     AlertDialog(
         onDismissRequest = onCancel,
         title = { Text(tr("Invia a…", "Send to…")) },

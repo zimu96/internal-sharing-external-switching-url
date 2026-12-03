@@ -2524,7 +2524,10 @@ fun ViewerScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                t("Vai nella cartella che vuoi e premi il tasto Carica della pagina", "Go to the folder you want and press the page's Upload button"),
+                                t(
+                                    "Entra nella cartella che vuoi e premi il tasto Carica della pagina (di solito compare solo dentro una cartella)",
+                                    "Open the folder you want and press the page's Upload button (it usually appears only inside a folder)"
+                                ),
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
